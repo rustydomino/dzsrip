@@ -4,6 +4,8 @@ from typing import Protocol
 
 from playwright.sync_api import Locator, Page
 
+from dzsrip.readers.config import ReaderConfig
+
 
 class ReaderAdapter(Protocol):
     """The reader-specific operations required by the generic engine."""
@@ -16,24 +18,22 @@ class ReaderAdapter(Protocol):
 
 
 class SelectorReaderAdapter:
-    """Adapter for readers exposed through ordinary DOM selectors."""
+    """Adapter driven by a validated reader TOML configuration."""
 
-    def __init__(
-        self,
-        page: Page,
-        *,
-        content_selector: str,
-        next_button_name: str,
-        footer_selector: str | None = None,
-    ):
+    def __init__(self, page: Page, config: ReaderConfig):
         self.page = page
-        self.content = page.locator(content_selector)
+        self.config = config
+        self.content = page.locator(config.content_selector)
         self.next_button = page.get_by_role(
             "button",
-            name=next_button_name,
+            name=config.next_button_name,
             exact=True,
         )
-        self.footer = page.locator(footer_selector) if footer_selector else None
+        self.footer = (
+            page.locator(config.footer_selector)
+            if config.footer_selector
+            else None
+        )
 
     def content_locator(self) -> Locator:
         return self.content

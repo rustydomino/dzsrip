@@ -1,0 +1,4 @@
+name = "synthetic"
+content_selector = "#reader-content"
+next_button_name = "Next"
+footer_selector = "#position"
