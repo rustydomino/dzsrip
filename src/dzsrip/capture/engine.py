@@ -7,7 +7,9 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from playwright.sync_api import Locator, Page
+from playwright.sync_api import Page
+
+from .reader import ReaderAdapter
 
 
 class CaptureError(RuntimeError):
@@ -39,7 +41,7 @@ def digest(data: bytes) -> str:
 
 def wait_for_change_and_stability(
     page: Page,
-    content: Locator,
+    content,
     before: bytes,
     *,
     timeout_ms: int = 5000,
@@ -143,50 +145,37 @@ class CaptureEngine:
     def __init__(
         self,
         page: Page,
+        reader: ReaderAdapter,
         store: CaptureStore,
         *,
-        content_selector: str,
-        next_button_name: str = "Next",
-        footer_selector: str = "#position",
         timeout_ms: int = 5000,
         sample_interval_ms: int = 200,
         stable_samples: int = 3,
     ):
         self.page = page
+        self.reader = reader
         self.store = store
-        self.content = page.locator(content_selector)
-        self.next_button = page.get_by_role(
-            "button",
-            name=next_button_name,
-            exact=True
-        )
-        self.footer = page.locator(footer_selector)
         self.timeout_ms = timeout_ms
         self.sample_interval_ms = sample_interval_ms
         self.stable_samples = stable_samples
 
-    def _footer_text(self) -> str | None:
-        try:
-            return self.footer.inner_text(timeout=1000).strip()
-        except Exception:
-            return None
-
     def capture_current(self, reason: str) -> Capture:
         raw = self.page.screenshot()
-        content = self.content.screenshot()
+        content = self.reader.content_locator().screenshot()
         return self.store.save(
             raw_viewport=raw,
             content_image=content,
             reason=reason,
-            footer=self._footer_text(),
+            footer=self.reader.footer_text(),
         )
 
     def advance_once(self) -> Capture:
-        before = self.content.screenshot()
-        self.next_button.click()
+        content_locator = self.reader.content_locator()
+        before = content_locator.screenshot()
+        self.reader.request_next()
         after = wait_for_change_and_stability(
             self.page,
-            self.content,
+            content_locator,
             before,
             timeout_ms=self.timeout_ms,
             sample_interval_ms=self.sample_interval_ms,
@@ -197,5 +186,5 @@ class CaptureEngine:
             raw_viewport=raw,
             content_image=after,
             reason="after verified advance",
-            footer=self._footer_text(),
+            footer=self.reader.footer_text(),
         )

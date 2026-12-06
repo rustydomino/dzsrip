@@ -8,6 +8,7 @@ from dzsrip.capture.engine import (
     CaptureStore,
     NoVisualChange,
 )
+from dzsrip.capture.reader import SelectorReaderAdapter
 
 
 READER_URL = (
@@ -29,11 +30,17 @@ def page():
 
 
 def make_engine(page: Page, tmp_path: Path, next_button: str = "Next"):
-    return CaptureEngine(
+    reader = SelectorReaderAdapter(
         page,
-        CaptureStore(tmp_path / "capture"),
         content_selector="#reader-content",
         next_button_name=next_button,
+        footer_selector="#position",
+    )
+
+    return CaptureEngine(
+        page,
+        reader,
+        CaptureStore(tmp_path / "capture"),
         timeout_ms=3000,
         sample_interval_ms=100,
         stable_samples=3,
