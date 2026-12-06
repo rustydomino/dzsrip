@@ -13,6 +13,7 @@ def test_synthetic_reader_config_loads():
         name="synthetic",
         content_selector="#reader-content",
         next_button_name="Next",
+        previous_button_name="Previous",
         footer_selector="#position",
     )
 
@@ -31,3 +32,18 @@ def test_kindle_config_contains_verified_selectors():
     assert config.name == "kindle"
     assert config.content_selector == "#kr-renderer"
     assert config.next_button_name == "Next page"
+    assert config.previous_button_name is None
+
+
+def test_previous_button_name_is_optional(tmp_path: Path):
+    config_path = tmp_path / "forward-only.toml"
+    config_path.write_text(
+        'name = "forward-only"\n'
+        'content_selector = "#content"\n'
+        'next_button_name = "Next"\n',
+        encoding="utf-8",
+    )
+
+    config = load_reader_config(config_path)
+
+    assert config.previous_button_name is None

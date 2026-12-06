@@ -11,6 +11,7 @@ class ReaderConfig:
     name: str
     content_selector: str
     next_button_name: str
+    previous_button_name: str | None = None
     footer_selector: str | None = None
     default_url: str | None = None
     end_strategy: str = "none"
@@ -22,6 +23,10 @@ def reader_config_from_values(values: dict, source: str) -> ReaderConfig:
     if missing:
         names = ", ".join(missing)
         raise ValueError(f"{source}: missing string setting(s): {names}")
+
+    previous_button_name = values.get("previous_button_name")
+    if previous_button_name is not None and not isinstance(previous_button_name, str):
+        raise ValueError(f"{source}: previous_button_name must be a string or omitted")
 
     footer_selector = values.get("footer_selector")
     if footer_selector is not None and not isinstance(footer_selector, str):
@@ -39,6 +44,7 @@ def reader_config_from_values(values: dict, source: str) -> ReaderConfig:
         name=values["name"],
         content_selector=values["content_selector"],
         next_button_name=values["next_button_name"],
+        previous_button_name=previous_button_name,
         footer_selector=footer_selector,
         default_url=default_url,
         end_strategy=end_strategy,

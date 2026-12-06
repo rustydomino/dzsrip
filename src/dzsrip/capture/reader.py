@@ -6,6 +6,8 @@ from playwright.sync_api import Locator, Page
 
 from dzsrip.readers.config import ReaderConfig
 
+class ReaderOperationUnavailable(RuntimeError):
+    """The configured reader does not support a requested operation."""
 
 class ReaderAdapter(Protocol):
     """The reader-specific operations required by the generic engine."""
@@ -13,6 +15,8 @@ class ReaderAdapter(Protocol):
     def content_locator(self) -> Locator: ...
 
     def request_next(self) -> None: ...
+
+    def request_previous(self) -> None: ...
 
     def next_button_locator(self) -> Locator: ...
 
@@ -33,6 +37,15 @@ class SelectorReaderAdapter:
             name=config.next_button_name,
             exact=True,
         )
+        self.previous_button = (
+            page.get_by_role(
+                "button",
+                name=config.previous_button_name,
+                exact=True,
+            )
+            if config.previous_button_name
+            else None
+        )
         self.footer = (
             page.locator(config.footer_selector)
             if config.footer_selector
@@ -44,6 +57,13 @@ class SelectorReaderAdapter:
 
     def request_next(self) -> None:
         self.next_button.click()
+
+    def request_previous(self) -> None:
+        if self.previous_button is None:
+            raise ReaderOperationUnavailable(
+                "reader does not define a Previous control"
+            )
+        self.previous_button.click()
 
     def next_button_locator(self) -> Locator:
         return self.next_button

@@ -1,4 +1,5 @@
 name = "synthetic"
 content_selector = "#reader-content"
+previous_button_name = "Previous"
 next_button_name = "Next"
 footer_selector = "#position"

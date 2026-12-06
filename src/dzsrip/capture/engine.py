@@ -6,10 +6,13 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Callable
+from io import BytesIO
+from PIL import Image, ImageChops
 
 from playwright.sync_api import Page
 
-from .reader import ReaderAdapter
+from .reader import ReaderAdapter, ReaderOperationUnavailable
 
 
 class CaptureError(RuntimeError):
@@ -27,6 +30,22 @@ class StabilityTimeout(CaptureError):
 class EndOfDocument(CaptureError):
     """The reader reports that no further screen is available."""
 
+class VerificationFailure(CaptureError):
+    """A round-trip verification step could not be trusted."""
+
+    def __init__(self, reason: str, phase: str):
+        super().__init__(f"{reason} during {phase}")
+        self.reason = reason
+        self.phase = phase
+
+@dataclass(frozen=True)
+class VerifiedTransition:
+    before_sha256: str
+    candidate_sha256: str
+    returned_sha256: str
+    repeated_sha256: str
+    back_match: bool
+    forward_repeat_match: bool
 
 @dataclass(frozen=True)
 class Capture:
@@ -42,6 +61,51 @@ class Capture:
 def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
+@dataclass(frozen=True)
+class PixelDifference:
+    different_pixels: int
+    total_pixels: int
+    max_channel_delta: int
+
+def compare_png_pixels(first: bytes, second: bytes) -> PixelDifference:
+    with Image.open(BytesIO(first)) as image:
+        first_rgb = image.convert("RGB")
+
+    with Image.open(BytesIO(second)) as image:
+        second_rgb = image.convert("RGB")
+
+    if first_rgb.size != second_rgb.size:
+        raise ValueError(
+            f"image sizes differ: {first_rgb.size} != {second_rgb.size}"
+        )
+
+    difference = ImageChops.difference(first_rgb, second_rgb)
+    raw = difference.tobytes()
+
+    different_pixels = 0
+
+    for offset in range(0, len(raw), 3):
+        if raw[offset] or raw[offset + 1] or raw[offset + 2]:
+            different_pixels += 1
+
+    return PixelDifference(
+        different_pixels=different_pixels,
+        total_pixels=first_rgb.width * first_rgb.height,
+        max_channel_delta=max(raw, default=0),
+    )
+
+
+def pngs_visually_equivalent(first: bytes, second: bytes) -> bool:
+    # Fast path: most comparisons need no image decoding at all.
+    if first == second:
+        return True
+
+    difference = compare_png_pixels(first, second)
+
+    return (
+        difference.different_pixels <= 10
+        and difference.max_channel_delta <= 64
+    )
 
 def wait_for_change_and_stability(
     page: Page,
@@ -187,6 +251,110 @@ class CaptureEngine:
             footer=self.reader.footer_text(),
         )
 
+    def _verified_leg(
+        self,
+        *,
+        content_locator,
+        before: bytes,
+        action: Callable[[], None],
+        phase: str,
+        no_change_reason: str,
+        unstable_reason: str,
+    ) -> bytes:
+        try:
+            action()
+        except ReaderOperationUnavailable as exc:
+            raise VerificationFailure(
+                "reader_unavailable",
+                phase,
+            ) from exc
+
+        try:
+            return wait_for_change_and_stability(
+                self.page,
+                content_locator,
+                before,
+                timeout_ms=self.timeout_ms,
+                sample_interval_ms=self.sample_interval_ms,
+                stable_samples=self.stable_samples,
+            )
+        except NoVisualChange as exc:
+            raise VerificationFailure(
+                no_change_reason,
+                phase,
+            ) from exc
+        except StabilityTimeout as exc:
+            raise VerificationFailure(
+                unstable_reason,
+                phase,
+            ) from exc
+
+    def verify_round_trip(self) -> tuple[bytes, VerifiedTransition]:
+        if self.reader.at_end():
+            raise EndOfDocument("reader reports end of document")
+
+        content = self.reader.content_locator()
+
+        # A
+        before = content.screenshot()
+
+        # A -> B1
+        candidate = self._verified_leg(
+            content_locator=content,
+            before=before,
+            action=self.reader.request_next,
+            phase="forward",
+            no_change_reason="forward_no_change",
+            unstable_reason="forward_unstable",
+        )
+
+        # B1 -> A'
+        returned = self._verified_leg(
+            content_locator=content,
+            before=candidate,
+            action=self.reader.request_previous,
+            phase="backward",
+            no_change_reason="backward_no_change",
+            unstable_reason="backward_unstable",
+        )
+
+        back_match = pngs_visually_equivalent(returned, before)
+        if not back_match:
+            raise VerificationFailure(
+                "backward_content_mismatch",
+                "backward",
+            )
+
+        # A' -> B2
+        repeated = self._verified_leg(
+            content_locator=content,
+            before=returned,
+            action=self.reader.request_next,
+            phase="forward_repeat",
+            no_change_reason="forward_no_change",
+            unstable_reason="forward_unstable",
+        )
+
+        forward_repeat_match = pngs_visually_equivalent(repeated, candidate)
+
+        if not forward_repeat_match:
+
+            raise VerificationFailure(
+                "forward_repeat_mismatch",
+                "forward_repeat",
+            )
+
+        transition = VerifiedTransition(
+            before_sha256=digest(before),
+            candidate_sha256=digest(candidate),
+            returned_sha256=digest(returned),
+            repeated_sha256=digest(repeated),
+            back_match=back_match,
+            forward_repeat_match=forward_repeat_match,
+        )
+
+        return repeated, transition
+
     def advance_once(self) -> Capture:
         if self.reader.at_end():
             raise EndOfDocument("reader reports end of document")
@@ -206,6 +374,6 @@ class CaptureEngine:
         return self.store.save(
             raw_viewport=raw,
             content_image=after,
-            reason="after verified advance",
+            reason="changed_and_stable; sequence_unverified",
             footer=self.reader.footer_text(),
         )

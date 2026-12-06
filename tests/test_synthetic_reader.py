@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import Page, expect, sync_playwright
 
+from dzsrip.capture.engine import CaptureEngine, CaptureStore, digest
 
 READER_URL = (
     Path(__file__).parent
@@ -79,3 +80,135 @@ def test_layout_toggle(page: Page):
 
     assert shell.get_attribute("data-mode") == "single-column"
     assert page.locator("#page-two").is_hidden()
+
+def test_selector_reader_adapter_can_request_previous(page):
+    from dzsrip.capture.reader import SelectorReaderAdapter
+    from dzsrip.readers.config import load_reader_config
+
+    config = load_reader_config(
+        Path(__file__).parent / "fixtures" / "synthetic_reader" / "synthetic.toml"
+    )
+    reader = SelectorReaderAdapter(page, config)
+
+    page.evaluate("window.syntheticReader.setIndex(2)")
+
+    reader.request_previous()
+
+    assert page.evaluate("window.syntheticReader.getState().index") == 1
+
+def test_selector_reader_adapter_rejects_missing_previous(page):
+    from dataclasses import replace
+
+    from dzsrip.capture.reader import (
+        ReaderOperationUnavailable,
+        SelectorReaderAdapter,
+    )
+    from dzsrip.readers.config import load_reader_config
+
+    config = load_reader_config(
+        Path(__file__).parent
+        / "fixtures"
+        / "synthetic_reader"
+        / "synthetic.toml"
+    )
+    config = replace(config, previous_button_name=None)
+
+    reader = SelectorReaderAdapter(page, config)
+
+    with pytest.raises(
+        ReaderOperationUnavailable,
+        match="does not define a Previous control",
+    ):
+        reader.request_previous()
+
+def test_verified_leg_classifies_no_change(page, tmp_path):
+    from dzsrip.capture.engine import (
+        CaptureEngine,
+        CaptureStore,
+        VerificationFailure,
+    )
+    from dzsrip.capture.reader import SelectorReaderAdapter
+    from dzsrip.readers.config import load_reader_config
+
+    config = load_reader_config(
+        Path(__file__).parent
+        / "fixtures"
+        / "synthetic_reader"
+        / "synthetic.toml"
+    )
+    reader = SelectorReaderAdapter(page, config)
+    engine = CaptureEngine(
+        page,
+        reader,
+        CaptureStore(tmp_path),
+        timeout_ms=200,
+        sample_interval_ms=50,
+        stable_samples=2,
+    )
+
+    content = reader.content_locator()
+    before = content.screenshot()
+
+    with pytest.raises(VerificationFailure) as exc_info:
+        engine._verified_leg(
+            content_locator=content,
+            before=before,
+            action=lambda: None,
+            phase="backward",
+            no_change_reason="backward_no_change",
+            unstable_reason="backward_unstable",
+        )
+
+    assert exc_info.value.reason == "backward_no_change"
+    assert exc_info.value.phase == "backward"
+
+def test_verify_round_trip_succeeds(page, tmp_path):
+    from dzsrip.capture.engine import CaptureEngine, CaptureStore
+    from dzsrip.capture.reader import SelectorReaderAdapter
+    from dzsrip.readers.config import load_reader_config
+
+    config = load_reader_config(
+        Path(__file__).parent
+        / "fixtures"
+        / "synthetic_reader"
+        / "synthetic.toml"
+    )
+    reader = SelectorReaderAdapter(page, config)
+    engine = CaptureEngine(
+        page,
+        reader,
+        CaptureStore(tmp_path),
+        timeout_ms=1000,
+        sample_interval_ms=50,
+        stable_samples=2,
+    )
+
+    page.evaluate("window.syntheticReader.setIndex(0)")
+
+    content_image, transition = engine.verify_round_trip()
+
+
+    assert page.evaluate("window.syntheticReader.getState().index") == 1
+    assert transition.back_match is True
+    assert transition.forward_repeat_match is True
+    assert digest(content_image) == transition.repeated_sha256
+
+def test_same_screen_screenshot_is_identical(page):
+    from dzsrip.capture.reader import SelectorReaderAdapter
+    from dzsrip.readers.config import load_reader_config
+
+    config = load_reader_config(
+        Path(__file__).parent
+        / "fixtures"
+        / "synthetic_reader"
+        / "synthetic.toml"
+    )
+    reader = SelectorReaderAdapter(page, config)
+
+    page.evaluate("window.syntheticReader.setIndex(1)")
+
+    content = reader.content_locator()
+    first = content.screenshot()
+    second = content.screenshot()
+
+    assert first == second
