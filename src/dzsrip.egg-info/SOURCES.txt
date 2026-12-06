@@ -10,6 +10,7 @@ src/dzsrip.egg-info/requires.txt
 src/dzsrip.egg-info/top_level.txt
 src/dzsrip/capture/__init__.py
 src/dzsrip/capture/engine.py
+src/dzsrip/capture/live_test.py
 src/dzsrip/capture/reader.py
 src/dzsrip/diagnostics/__init__.py
 src/dzsrip/diagnostics/reader_diagnostic.py

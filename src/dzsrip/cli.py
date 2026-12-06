@@ -38,6 +38,12 @@ def build_parser() -> argparse.ArgumentParser:
         "capture-test", help="capture one screen and verify one advance"
     )
     capture_test.add_argument("--reader", required=True)
+    capture_test.add_argument(
+        "--count",
+        type=int,
+        default=2,
+        help="number of screens to save, including the initial screen",
+    )
     capture_test.add_argument("--url")
     capture_test.add_argument("--user-data-dir", default="user-data")
     capture_test.add_argument("--output-dir", type=Path, default=Path("capture-test"))
@@ -88,8 +94,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "capture-test":
         try:
             config = load_named_reader_config(args.reader)
-            run_capture_test(
+            success = run_capture_test(
                 config,
+                count=args.count,
                 url=args.url,
                 user_data_dir=args.user_data_dir,
                 output_dir=args.output_dir,
@@ -100,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
         except (FileNotFoundError, ValueError) as error:
             print(f"error: {error}", file=sys.stderr)
             return 2
-        return 0
+        return 0 if success else 1
 
     return 2
 
