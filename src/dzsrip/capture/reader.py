@@ -14,6 +14,8 @@ class ReaderAdapter(Protocol):
 
     def request_next(self) -> None: ...
 
+    def next_button_locator(self) -> Locator: ...
+
     def footer_text(self) -> str | None: ...
 
 
@@ -40,6 +42,9 @@ class SelectorReaderAdapter:
 
     def request_next(self) -> None:
         self.next_button.click()
+
+    def next_button_locator(self) -> Locator:
+        return self.next_button
 
     def footer_text(self) -> str | None:
         if self.footer is None:

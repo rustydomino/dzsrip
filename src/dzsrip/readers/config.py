@@ -12,6 +12,7 @@ class ReaderConfig:
     content_selector: str
     next_button_name: str
     footer_selector: str | None = None
+    default_url: str | None = None
 
 
 def reader_config_from_values(values: dict, source: str) -> ReaderConfig:
@@ -25,11 +26,16 @@ def reader_config_from_values(values: dict, source: str) -> ReaderConfig:
     if footer_selector is not None and not isinstance(footer_selector, str):
         raise ValueError(f"{source}: footer_selector must be a string or omitted")
 
+    default_url = values.get("default_url")
+    if default_url is not None and not isinstance(default_url, str):
+        raise ValueError(f"{source}: default_url must be a string or omitted")
+
     return ReaderConfig(
         name=values["name"],
         content_selector=values["content_selector"],
         next_button_name=values["next_button_name"],
         footer_selector=footer_selector,
+        default_url=default_url,
     )
 
 
