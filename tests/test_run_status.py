@@ -10,6 +10,7 @@ def test_run_status_is_written_and_replaced_atomically(tmp_path):
         run_status="running",
         stop_reason=None,
         screens_saved=0,
+        started_utc="start-time",
     )
     store.write_run_status(
         run_status="completed",
@@ -20,4 +21,5 @@ def test_run_status_is_written_and_replaced_atomically(tmp_path):
     status = json.loads((tmp_path / "run" / "run.json").read_text())
     assert status["run_status"] == "completed"
     assert status["screens_saved"] == 3
+    assert status["started_utc"] == "start-time"
     assert not (tmp_path / "run" / "run.json.tmp").exists()

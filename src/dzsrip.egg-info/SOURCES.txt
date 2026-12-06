@@ -20,6 +20,8 @@ src/dzsrip/readers/registry.py
 src/dzsrip/readers/configs/kindle.toml
 tests/test_capture_engine.py
 tests/test_cli.py
+tests/test_end_detection.py
 tests/test_reader_config.py
 tests/test_reader_registry.py
+tests/test_run_status.py
 tests/test_synthetic_reader.py

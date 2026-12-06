@@ -13,6 +13,7 @@ class ReaderConfig:
     next_button_name: str
     footer_selector: str | None = None
     default_url: str | None = None
+    end_strategy: str = "none"
 
 
 def reader_config_from_values(values: dict, source: str) -> ReaderConfig:
@@ -30,12 +31,17 @@ def reader_config_from_values(values: dict, source: str) -> ReaderConfig:
     if default_url is not None and not isinstance(default_url, str):
         raise ValueError(f"{source}: default_url must be a string or omitted")
 
+    end_strategy = values.get("end_strategy", "none")
+    if end_strategy not in {"none", "next_control_absent"}:
+        raise ValueError(f"{source}: unsupported end_strategy: {end_strategy}")
+
     return ReaderConfig(
         name=values["name"],
         content_selector=values["content_selector"],
         next_button_name=values["next_button_name"],
         footer_selector=footer_selector,
         default_url=default_url,
+        end_strategy=end_strategy,
     )
 
 

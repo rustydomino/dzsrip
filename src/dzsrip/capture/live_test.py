@@ -10,6 +10,7 @@ from dzsrip.readers.config import ReaderConfig
 from .engine import (
     CaptureEngine,
     CaptureError,
+    EndOfDocument,
     CaptureStore,
     NoVisualChange,
     StabilityTimeout,
@@ -118,6 +119,16 @@ def run_capture_test(
                 )
             input("Press Enter to close the browser... ")
         except CaptureError as error:
+            if isinstance(error, EndOfDocument):
+                store.write_run_status(
+                    run_status="completed",
+                    stop_reason="end_of_document",
+                    requested_count=count,
+                    screens_saved=locals().get("screens_saved", 0),
+                    finished_utc=datetime.now(timezone.utc).isoformat(),
+                )
+                print("COMPLETED: reader reports end of document.")
+                return True
             print(f"CAPTURE FAILED: {error}")
             if isinstance(error, NoVisualChange):
                 reason = "no_visual_change"

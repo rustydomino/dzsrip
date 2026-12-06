@@ -16,6 +16,8 @@ class ReaderAdapter(Protocol):
 
     def next_button_locator(self) -> Locator: ...
 
+    def at_end(self) -> bool: ...
+
     def footer_text(self) -> str | None: ...
 
 
@@ -45,6 +47,11 @@ class SelectorReaderAdapter:
 
     def next_button_locator(self) -> Locator:
         return self.next_button
+
+    def at_end(self) -> bool:
+        if self.config.end_strategy == "next_control_absent":
+            return self.next_button.count() == 0
+        return False
 
     def footer_text(self) -> str | None:
         if self.footer is None:

@@ -24,6 +24,10 @@ class StabilityTimeout(CaptureError):
     """The screen changed but did not settle before the deadline."""
 
 
+class EndOfDocument(CaptureError):
+    """The reader reports that no further screen is available."""
+
+
 @dataclass(frozen=True)
 class Capture:
     index: int
@@ -96,11 +100,15 @@ class CaptureStore:
         self.next_index = self._find_next_index()
 
     def write_run_status(self, **values) -> None:
-        """Atomically replace the run status record."""
+        """Merge and atomically replace the run status record."""
         status_path = self.output_dir / "run.json"
         temporary_path = self.output_dir / "run.json.tmp"
+        existing = {}
+        if status_path.exists():
+            existing = json.loads(status_path.read_text(encoding="utf-8"))
+        existing.update(values)
         temporary_path.write_text(
-            json.dumps(values, indent=2) + "\n",
+            json.dumps(existing, indent=2) + "\n",
             encoding="utf-8",
         )
         temporary_path.replace(status_path)
@@ -180,6 +188,9 @@ class CaptureEngine:
         )
 
     def advance_once(self) -> Capture:
+        if self.reader.at_end():
+            raise EndOfDocument("reader reports end of document")
+
         content_locator = self.reader.content_locator()
         before = content_locator.screenshot()
         self.reader.request_next()
