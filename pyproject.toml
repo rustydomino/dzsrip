@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dzsrip"
+version = "0.1.0"
+description = "Reliable browser-based ebook page capture"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "playwright>=1.40",
+]
+
+[project.scripts]
+dzsrip-diagnostic = "dzsrip.diagnostics.reader_diagnostic:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+]

@@ -1,0 +1,59 @@
+:root {
+  color: #222;
+  background: #d8d8d8;
+  font-family: Georgia, serif;
+}
+
+body {
+  margin: 0;
+}
+
+#reader-shell {
+  width: 1000px;
+  margin: 20px auto;
+  background: #fff;
+  border: 1px solid #999;
+}
+
+#toolbar {
+  display: flex;
+  gap: 6px;
+  padding: 8px;
+  background: #eee;
+  font-family: sans-serif;
+}
+
+#reader-content {
+  min-height: 560px;
+  padding: 36px 48px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 48px;
+  box-sizing: border-box;
+}
+
+#reader-shell[data-mode="single-column"] #reader-content {
+  display: block;
+}
+
+.page {
+  font-size: 21px;
+  line-height: 1.45;
+  white-space: pre-line;
+}
+
+#reader-shell[data-mode="single-column"] #page-two {
+  display: none;
+}
+
+#reader-footer {
+  display: flex;
+  justify-content: space-between;
+  padding: 8px 16px;
+  background: #eee;
+  font-family: sans-serif;
+}
+
+.blank #reader-content {
+  background: #fff;
+}

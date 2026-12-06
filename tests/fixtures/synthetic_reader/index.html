@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Synthetic Reader</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="reader-shell" data-mode="two-column">
+    <header id="toolbar">
+      <button id="previous" type="button">Previous</button>
+      <button id="next" type="button">Next</button>
+      <button id="toggle-mode" type="button">Toggle layout</button>
+      <button id="no-op" type="button">No-op next</button>
+      <button id="double-next" type="button">Double next</button>
+      <button id="delayed-next" type="button">Delayed next</button>
+      <button id="blank-next" type="button">Blank then next</button>
+    </header>
+
+    <section id="reader-content" aria-label="Book content">
+      <div id="page-one" class="page"></div>
+      <div id="page-two" class="page"></div>
+    </section>
+
+    <footer id="reader-footer">
+      <span id="position"></span>
+      <span id="progress"></span>
+    </footer>
+  </main>
+  <script src="reader.js"></script>
+</body>
+</html>
