@@ -14,7 +14,7 @@ dependencies = [
 
 [project.scripts]
 dzsrip-diagnostic = "dzsrip.diagnostics.reader_diagnostic:main"
-
+dzsrip = "dzsrip.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 

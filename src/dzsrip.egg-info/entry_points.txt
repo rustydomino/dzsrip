@@ -1,2 +1,3 @@
 [console_scripts]
+dzsrip = dzsrip.cli:main
 dzsrip-diagnostic = dzsrip.diagnostics.reader_diagnostic:main
