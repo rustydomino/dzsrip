@@ -7,7 +7,13 @@ from playwright.sync_api import sync_playwright
 
 from dzsrip.readers.config import ReaderConfig
 
-from .engine import CaptureEngine, CaptureError, CaptureStore
+from .engine import (
+    CaptureEngine,
+    CaptureError,
+    CaptureStore,
+    NoVisualChange,
+    StabilityTimeout,
+)
 from .reader import SelectorReaderAdapter
 
 
@@ -44,6 +50,14 @@ def run_capture_test(
     print(f"Reader configuration: {config.name}")
     run_dir = make_run_dir(output_dir)
     print(f"Capture output: {run_dir}")
+    store = CaptureStore(run_dir)
+    store.write_run_status(
+        run_status="running",
+        stop_reason=None,
+        requested_count=count,
+        screens_saved=0,
+        started_utc=datetime.now(timezone.utc).isoformat(),
+    )
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch_persistent_context(
@@ -57,7 +71,7 @@ def run_capture_test(
             engine = CaptureEngine(
                 page,
                 reader,
-                CaptureStore(run_dir),
+                store,
                 timeout_ms=timeout_ms,
                 sample_interval_ms=sample_interval_ms,
                 stable_samples=stable_samples,
@@ -68,6 +82,7 @@ def run_capture_test(
                 "then press Enter... "
             )
             first = engine.capture_current("initial manual position")
+            screens_saved = 1
             print(f"Saved capture {first.index}: {first.content_image}")
 
             if count > 1:
@@ -76,6 +91,7 @@ def run_capture_test(
                 )
                 for number in range(2, count + 1):
                     capture = engine.advance_once()
+                    screens_saved += 1
                     print(
                         f"Saved capture {capture.index} "
                         f"({number}/{count}): {capture.content_image}"
@@ -84,12 +100,60 @@ def run_capture_test(
                     f"PASS: captured {count} screen(s); "
                     f"verified {count - 1} advance(s)."
                 )
+                store.write_run_status(
+                    run_status="completed",
+                    stop_reason="requested_count_reached",
+                    requested_count=count,
+                    screens_saved=screens_saved,
+                    finished_utc=datetime.now(timezone.utc).isoformat(),
+                )
             else:
                 print("PASS: captured 1 screen; no advance requested.")
+                store.write_run_status(
+                    run_status="completed",
+                    stop_reason="requested_count_reached",
+                    requested_count=count,
+                    screens_saved=screens_saved,
+                    finished_utc=datetime.now(timezone.utc).isoformat(),
+                )
             input("Press Enter to close the browser... ")
         except CaptureError as error:
             print(f"CAPTURE FAILED: {error}")
+            if isinstance(error, NoVisualChange):
+                reason = "no_visual_change"
+            elif isinstance(error, StabilityTimeout):
+                reason = "unstable_screen"
+            else:
+                reason = "capture_error"
+            store.write_run_status(
+                run_status="stopped",
+                stop_reason=reason,
+                requested_count=count,
+                screens_saved=locals().get("screens_saved", 0),
+                error=str(error),
+                finished_utc=datetime.now(timezone.utc).isoformat(),
+            )
             return False
+        except KeyboardInterrupt:
+            store.write_run_status(
+                run_status="interrupted",
+                stop_reason="user_interrupt",
+                requested_count=count,
+                screens_saved=locals().get("screens_saved", 0),
+                finished_utc=datetime.now(timezone.utc).isoformat(),
+            )
+            print("CAPTURE INTERRUPTED")
+            return False
+        except Exception as error:
+            store.write_run_status(
+                run_status="failed",
+                stop_reason="unexpected_error",
+                requested_count=count,
+                screens_saved=locals().get("screens_saved", 0),
+                error=str(error),
+                finished_utc=datetime.now(timezone.utc).isoformat(),
+            )
+            raise
         finally:
             browser.close()
     return True

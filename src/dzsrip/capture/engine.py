@@ -95,6 +95,16 @@ class CaptureStore:
         self.content_dir.mkdir(parents=True, exist_ok=True)
         self.next_index = self._find_next_index()
 
+    def write_run_status(self, **values) -> None:
+        """Atomically replace the run status record."""
+        status_path = self.output_dir / "run.json"
+        temporary_path = self.output_dir / "run.json.tmp"
+        temporary_path.write_text(
+            json.dumps(values, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        temporary_path.replace(status_path)
+
     def _find_next_index(self) -> int:
         indices = []
         for path in self.content_dir.glob("*.png"):
