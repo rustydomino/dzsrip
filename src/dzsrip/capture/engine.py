@@ -115,10 +115,14 @@ def wait_for_change_and_stability(
     timeout_ms: int = 5000,
     sample_interval_ms: int = 200,
     stable_samples: int = 3,
+    equivalent: Callable[[bytes,bytes], bool] | None = None,
 ) -> bytes:
     """Wait for a changed image followed by repeated identical samples."""
     deadline = time.monotonic() + timeout_ms / 1000
-    before_hash = digest(before)
+
+    if equivalent is None:
+        equivalent = lambda first, second: digest(first) == digest(second)
+
     changed = False
     previous_hash: str | None = None
     stable_count = 0
@@ -129,7 +133,7 @@ def wait_for_change_and_stability(
         current_hash = digest(latest)
 
         if not changed:
-            if current_hash == before_hash:
+            if equivalent(latest, before):
                 page.wait_for_timeout(sample_interval_ms)
                 continue
             changed = True
@@ -277,6 +281,7 @@ class CaptureEngine:
                 timeout_ms=self.timeout_ms,
                 sample_interval_ms=self.sample_interval_ms,
                 stable_samples=self.stable_samples,
+                equivalent=pngs_visually_equivalent,
             )
         except NoVisualChange as exc:
             raise VerificationFailure(

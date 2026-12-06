@@ -6,7 +6,9 @@ from playwright.sync_api import Page, sync_playwright
 from dzsrip.capture.engine import CaptureEngine, CaptureStore, NoVisualChange
 from dzsrip.capture.reader import SelectorReaderAdapter
 from dzsrip.readers.config import load_reader_config
-
+from io import BytesIO
+from PIL import Image
+from dzsrip.capture.engine import compare_png_pixels, pngs_visually_equivalent
 
 FIXTURES = Path(__file__).parent / "fixtures" / "synthetic_reader"
 READER_URL = (FIXTURES / "index.html").as_uri()
@@ -75,3 +77,47 @@ def test_engine_rejects_no_visual_change(page: Page, tmp_path: Path):
         engine.advance_once()
 
     assert not (tmp_path / "capture/content/000002.png").exists()
+
+def make_png(pixels, size):
+    image = Image.new("RGB", size)
+    image.putdata(pixels)
+
+    output = BytesIO()
+    image.save(output, format="PNG")
+    return output.getvalue()
+
+def test_pngs_visually_equivalent_accepts_tiny_difference():
+    first = make_png(
+        [(255, 255, 255)] * 100,
+        (10, 10),
+    )
+
+    pixels = [(255, 255, 255)] * 100
+    pixels[0] = (255, 255, 234)
+
+    second = make_png(pixels, (10, 10))
+
+    difference = compare_png_pixels(first, second)
+
+    assert difference.different_pixels == 1
+    assert difference.total_pixels == 100
+    assert difference.max_channel_delta == 21
+    assert pngs_visually_equivalent(first, second) is True
+
+def test_pngs_visually_equivalent_rejects_larger_difference():
+    first = make_png(
+        [(255, 255, 255)] * 100,
+        (10, 10),
+    )
+
+    pixels = [(255, 255, 255)] * 100
+
+    for index in range(11):
+        pixels[index] = (0, 0, 0)
+
+    second = make_png(pixels, (10, 10))
+
+    difference = compare_png_pixels(first, second)
+
+    assert difference.different_pixels == 11
+    assert pngs_visually_equivalent(first, second) is False

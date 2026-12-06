@@ -212,3 +212,144 @@ def test_same_screen_screenshot_is_identical(page):
     second = content.screenshot()
 
     assert first == second
+
+def test_verify_round_trip_detects_backward_no_change(page, tmp_path):
+    from dzsrip.capture.engine import (
+        CaptureEngine,
+        CaptureStore,
+        VerificationFailure,
+    )
+    from dzsrip.capture.reader import SelectorReaderAdapter
+    from dzsrip.readers.config import load_reader_config
+
+    config = load_reader_config(
+        Path(__file__).parent
+        / "fixtures"
+        / "synthetic_reader"
+        / "synthetic.toml"
+    )
+    reader = SelectorReaderAdapter(page, config)
+    engine = CaptureEngine(
+        page,
+        reader,
+        CaptureStore(tmp_path),
+        timeout_ms=200,
+        sample_interval_ms=50,
+        stable_samples=2,
+    )
+
+    page.evaluate("window.syntheticReader.setIndex(0)")
+    page.evaluate("window.syntheticReader.setPreviousNoOp(true)")
+
+    with pytest.raises(VerificationFailure) as exc_info:
+        engine.verify_round_trip()
+
+    assert exc_info.value.reason == "backward_no_change"
+    assert exc_info.value.phase == "backward"
+
+    # Forward succeeded, but Previous silently failed.
+    assert page.evaluate("window.syntheticReader.getState().index") == 1
+
+
+def test_verify_round_trip_detects_backward_content_mismatch(page, tmp_path):
+    from dzsrip.capture.engine import (
+        CaptureEngine,
+        CaptureStore,
+        VerificationFailure,
+    )
+    from dzsrip.capture.reader import SelectorReaderAdapter
+    from dzsrip.readers.config import load_reader_config
+
+    config = load_reader_config(
+        Path(__file__).parent
+        / "fixtures"
+        / "synthetic_reader"
+        / "synthetic.toml"
+    )
+    reader = SelectorReaderAdapter(page, config)
+    engine = CaptureEngine(
+        page,
+        reader,
+        CaptureStore(tmp_path),
+        timeout_ms=1000,
+        sample_interval_ms=50,
+        stable_samples=2,
+    )
+
+    page.evaluate("window.syntheticReader.setIndex(0)")
+    page.evaluate("window.syntheticReader.setPreviousWrongTarget(true)")
+
+    with pytest.raises(VerificationFailure) as exc_info:
+        engine.verify_round_trip()
+
+    assert exc_info.value.reason == "backward_content_mismatch"
+    assert exc_info.value.phase == "backward"
+
+    # Previous changed the screen, but landed on C instead of returning to A.
+    assert page.evaluate("window.syntheticReader.getState().index") == 2
+
+def test_verify_round_trip_detects_forward_repeat_mismatch(page, tmp_path):
+    from dzsrip.capture.engine import (
+        CaptureEngine,
+        CaptureStore,
+        VerificationFailure,
+    )
+    from dzsrip.capture.reader import SelectorReaderAdapter
+    from dzsrip.readers.config import load_reader_config
+
+    config = load_reader_config(
+        Path(__file__).parent
+        / "fixtures"
+        / "synthetic_reader"
+        / "synthetic.toml"
+    )
+    reader = SelectorReaderAdapter(page, config)
+    engine = CaptureEngine(
+        page,
+        reader,
+        CaptureStore(tmp_path),
+        timeout_ms=1000,
+        sample_interval_ms=50,
+        stable_samples=2,
+    )
+
+    page.evaluate("window.syntheticReader.setIndex(0)")
+    page.evaluate(
+        "window.syntheticReader.setSecondForwardWrongTarget(true)"
+    )
+
+    with pytest.raises(VerificationFailure) as exc_info:
+        engine.verify_round_trip()
+
+    assert exc_info.value.reason == "forward_repeat_mismatch"
+    assert exc_info.value.phase == "forward_repeat"
+
+def test_verify_round_trip_accepts_delayed_previous(page, tmp_path):
+    from dzsrip.capture.engine import CaptureEngine, CaptureStore
+    from dzsrip.capture.reader import SelectorReaderAdapter
+    from dzsrip.readers.config import load_reader_config
+
+    config = load_reader_config(
+        Path(__file__).parent
+        / "fixtures"
+        / "synthetic_reader"
+        / "synthetic.toml"
+    )
+    reader = SelectorReaderAdapter(page, config)
+    engine = CaptureEngine(
+        page,
+        reader,
+        CaptureStore(tmp_path),
+        timeout_ms=1000,
+        sample_interval_ms=25,
+        stable_samples=2,
+    )
+
+    page.evaluate("window.syntheticReader.setIndex(0)")
+    page.evaluate("window.syntheticReader.setPreviousDelay(150)")
+
+    content_image, transition = engine.verify_round_trip()
+
+    assert page.evaluate("window.syntheticReader.getState().index") == 1
+    assert transition.back_match is True
+    assert transition.forward_repeat_match is True

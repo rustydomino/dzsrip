@@ -38,6 +38,11 @@ const position = document.querySelector("#position");
 const progress = document.querySelector("#progress");
 let index = 0;
 let renderToken = 0;
+let previousNoOp = false;
+let previousWrongTarget = false;
+let secondForwardWrongTarget = false;
+let forwardCount = 0;
+let previousDelayMs = 0;
 
 function render() {
   const screen = screens[index];
@@ -60,11 +65,44 @@ function advance(count = 1, delay = 0, blankFirst = false) {
   }, delay);
 }
 
-document.querySelector("#next").onclick = () => advance();
+
+document.querySelector("#next").onclick = () => {
+  forwardCount += 1;
+
+  if (secondForwardWrongTarget && forwardCount === 2) {
+    advance(2);
+    return;
+  }
+
+  advance();
+};
+
 document.querySelector("#previous").onclick = () => {
+  if (previousNoOp) return;
+
+  if (previousWrongTarget) {
+    index = Math.min(index + 1, screens.length - 1);
+    render();
+    return;
+  }
+
+  if (previousDelayMs > 0) {
+    const token = ++renderToken;
+
+    window.setTimeout(() => {
+      if (token !== renderToken) return;
+
+      index = Math.max(index - 1, 0);
+      render();
+    }, previousDelayMs);
+
+    return;
+  }
+
   index = Math.max(index - 1, 0);
   render();
 };
+
 document.querySelector("#toggle-mode").onclick = () => {
   shell.dataset.mode = shell.dataset.mode === "two-column" ? "single-column" : "two-column";
 };
@@ -84,6 +122,15 @@ document.addEventListener("keydown", (event) => {
 window.syntheticReader = {
   getState: () => ({ index, page: screens[index].page, mode: shell.dataset.mode }),
   setIndex: (newIndex) => { index = Math.max(0, Math.min(newIndex, screens.length - 1)); render(); },
+  setPreviousNoOp: (enabled) => { previousNoOp = enabled; },
+  setPreviousWrongTarget: (enabled) => { previousWrongTarget = enabled; },
+  setSecondForwardWrongTarget: (enabled) => {
+    secondForwardWrongTarget = enabled;
+    forwardCount = 0;
+  },
+  setPreviousDelay: (delayMs) => {
+    previousDelayMs = delayMs;
+  },
   advance,
 };
 
