@@ -15,7 +15,9 @@ src/dzsrip/diagnostics/__init__.py
 src/dzsrip/diagnostics/reader_diagnostic.py
 src/dzsrip/readers/__init__.py
 src/dzsrip/readers/config.py
+src/dzsrip/readers/registry.py
 src/dzsrip/readers/configs/kindle.toml
 tests/test_capture_engine.py
 tests/test_reader_config.py
+tests/test_reader_registry.py
 tests/test_synthetic_reader.py

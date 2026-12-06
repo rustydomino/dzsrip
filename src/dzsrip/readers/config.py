@@ -3,6 +3,7 @@ from __future__ import annotations
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 
 @dataclass(frozen=True)
@@ -13,20 +14,16 @@ class ReaderConfig:
     footer_selector: str | None = None
 
 
-def load_reader_config(path: str | Path) -> ReaderConfig:
-    path = Path(path)
-    with path.open("rb") as stream:
-        values = tomllib.load(stream)
-
+def reader_config_from_values(values: dict, source: str) -> ReaderConfig:
     required = ("name", "content_selector", "next_button_name")
     missing = [key for key in required if not isinstance(values.get(key), str)]
     if missing:
         names = ", ".join(missing)
-        raise ValueError(f"{path}: missing string setting(s): {names}")
+        raise ValueError(f"{source}: missing string setting(s): {names}")
 
     footer_selector = values.get("footer_selector")
     if footer_selector is not None and not isinstance(footer_selector, str):
-        raise ValueError(f"{path}: footer_selector must be a string or omitted")
+        raise ValueError(f"{source}: footer_selector must be a string or omitted")
 
     return ReaderConfig(
         name=values["name"],
@@ -34,3 +31,13 @@ def load_reader_config(path: str | Path) -> ReaderConfig:
         next_button_name=values["next_button_name"],
         footer_selector=footer_selector,
     )
+
+
+def load_reader_config_stream(stream: BinaryIO, source: str) -> ReaderConfig:
+    return reader_config_from_values(tomllib.load(stream), source)
+
+
+def load_reader_config(path: str | Path) -> ReaderConfig:
+    path = Path(path)
+    with path.open("rb") as stream:
+        return load_reader_config_stream(stream, str(path))
