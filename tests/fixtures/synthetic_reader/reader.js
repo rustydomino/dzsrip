@@ -50,6 +50,7 @@ function render() {
   pageTwo.textContent = screen.right;
   position.textContent = `Page ${screen.page} of 10`;
   progress.textContent = `${Math.round(index / (screens.length - 1) * 100)}%`;
+  document.querySelector("#next").hidden = index === screens.length - 1;
 }
 
 function advance(count = 1, delay = 0, blankFirst = false) {

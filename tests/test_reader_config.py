@@ -15,6 +15,7 @@ def test_synthetic_reader_config_loads():
         next_button_name="Next",
         previous_button_name="Previous",
         footer_selector="#position",
+        end_strategy="next_control_absent",
     )
 
 
