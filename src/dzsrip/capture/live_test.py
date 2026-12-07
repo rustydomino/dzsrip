@@ -14,6 +14,7 @@ from .engine import (
     CaptureStore,
     NoVisualChange,
     StabilityTimeout,
+    VerificationFailure,
 )
 from .reader import SelectorReaderAdapter
 
@@ -40,9 +41,13 @@ def run_capture_test(
     timeout_ms: int = 5000,
     sample_interval_ms: int = 200,
     stable_samples: int = 3,
+    mode: str = "fast",
 ) -> bool:
     if count < 1:
         raise ValueError("count must be at least 1")
+
+    if mode not in {"fast", "verified"}:
+        raise valueError(",mode must be 'fast' or 'verified'")
 
     target_url = url or config.default_url
     if not target_url:
@@ -91,7 +96,10 @@ def run_capture_test(
                     f"Press Enter to capture {count - 1} more screen(s)... "
                 )
                 for number in range(2, count + 1):
-                    capture = engine.advance_once()
+                    if mode == "verified":
+                        capture, _transition = engine.advance_verified_once()
+                    else:
+                        capture = engine.advance_once()
                     screens_saved += 1
                     print(
                         f"Saved capture {capture.index} "
@@ -119,6 +127,30 @@ def run_capture_test(
                 )
             input("Press Enter to close the browser... ")
         except CaptureError as error:
+            if isinstance(error, VerificationFailure):
+                saved = locals().get("screens_saved",0)
+
+                store.write_run_status(
+                    run_status="stopped",
+                    stop_reason="round_trip_mismatch",
+                    requested_count=count,
+                    screens_saved=saved,
+                    last_verified_capture=saved,
+                    failed_transition={
+                        "from_capture": saved,
+                        "reason": error.reason,
+                        "phase": error.phase,
+                    },
+                    error=str(error),
+                    finished_utc=datetime.now(timezone.utc).isoformat(),
+                )
+
+                print(
+                    "CAPTURE STOPPED: round-trip verification failed: "
+                    f"(error.reason) during (error.phase)"
+                )
+                return false
+
             if isinstance(error, EndOfDocument):
                 store.write_run_status(
                     run_status="completed",

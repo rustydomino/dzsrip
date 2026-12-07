@@ -448,3 +448,18 @@ def test_advance_verified_once_does_not_save_failed_capture(page, tmp_path):
     assert (failure_dir / "candidate.png").exists()
     assert (failure_dir / "returned.png").exists()
     assert (failure_dir / "failure.json").exists()
+
+    import json
+
+    failure_record = json.loads(
+        (failure_dir / "failure.json").read_text(encoding="utf-8")
+    )
+
+    assert failure_record["capture_index"] == 1
+    assert failure_record["reason"] == "backward_content_mismatch"
+    assert failure_record["phase"] == "backward"
+    assert failure_record["images"] == [
+        "before",
+        "candidate",
+        "returned",
+    ]

@@ -50,6 +50,12 @@ def build_parser() -> argparse.ArgumentParser:
     capture_test.add_argument("--timeout-ms", type=int, default=5000)
     capture_test.add_argument("--sample-interval-ms", type=int, default=200)
     capture_test.add_argument("--stable-samples", type=int, default=3)
+    capture_test.add_argument(
+        "--mode",
+        choices=("fast", "verified"),
+        default="fast",
+        help="capture mode: forward-only fast mode or round-trip verified mode",
+    )
 
     return parser
 
@@ -103,6 +109,7 @@ def main(argv: list[str] | None = None) -> int:
                 timeout_ms=args.timeout_ms,
                 sample_interval_ms=args.sample_interval_ms,
                 stable_samples=args.stable_samples,
+                mode=args.mode,
             )
         except (FileNotFoundError, ValueError) as error:
             print(f"error: {error}", file=sys.stderr)
