@@ -121,3 +121,44 @@ def test_pngs_visually_equivalent_rejects_larger_difference():
 
     assert difference.different_pixels == 11
     assert pngs_visually_equivalent(first, second) is False
+
+def test_save_verification_failure(tmp_path):
+    import json
+
+    from dzsrip.capture.engine import CaptureStore
+
+    store = CaptureStore(tmp_path)
+
+    failure_dir = store.save_verification_failure(
+        capture_index=3,
+        reason="backward_content_mismatch",
+        phase="backward",
+        images={
+            "before": b"before-image",
+            "candidate": b"candidate-image",
+            "returned": b"returned-image",
+        },
+    )
+
+    assert failure_dir == (
+        tmp_path
+        / "diagnostics"
+        / "verification-failure-000003"
+    )
+
+    assert (failure_dir / "before.png").read_bytes() == b"before-image"
+    assert (failure_dir / "candidate.png").read_bytes() == b"candidate-image"
+    assert (failure_dir / "returned.png").read_bytes() == b"returned-image"
+
+    record = json.loads(
+        (failure_dir / "failure.json").read_text(encoding="utf-8")
+    )
+
+    assert record["capture_index"] == 3
+    assert record["reason"] == "backward_content_mismatch"
+    assert record["phase"] == "backward"
+    assert record["images"] == [
+        "before",
+        "candidate",
+        "returned",
+    ]

@@ -284,6 +284,11 @@ def test_verify_round_trip_detects_backward_content_mismatch(page, tmp_path):
 
     assert exc_info.value.reason == "backward_content_mismatch"
     assert exc_info.value.phase == "backward"
+    assert set(exc_info.value.images) == {
+        "before",
+        "candidate",
+        "returned",
+}
 
     # Previous changed the screen, but landed on C instead of returning to A.
     assert page.evaluate("window.syntheticReader.getState().index") == 2
@@ -323,6 +328,12 @@ def test_verify_round_trip_detects_forward_repeat_mismatch(page, tmp_path):
 
     assert exc_info.value.reason == "forward_repeat_mismatch"
     assert exc_info.value.phase == "forward_repeat"
+    assert set(exc_info.value.images) == {
+        "before",
+        "candidate",
+        "returned",
+        "repeated",
+    }
 
 def test_verify_round_trip_accepts_delayed_previous(page, tmp_path):
     from dzsrip.capture.engine import CaptureEngine, CaptureStore
@@ -425,3 +436,15 @@ def test_advance_verified_once_does_not_save_failed_capture(page, tmp_path):
     assert list((tmp_path / "raw").glob("*.png")) == []
     assert list((tmp_path / "content").glob("*.png")) == []
     assert not (tmp_path / "manifest.jsonl").exists()
+    
+    failure_dir = (
+        tmp_path
+        / "diagnostics"
+        / "verification-failure-000001"
+    )
+
+    assert failure_dir.exists()
+    assert (failure_dir / "before.png").exists()
+    assert (failure_dir / "candidate.png").exists()
+    assert (failure_dir / "returned.png").exists()
+    assert (failure_dir / "failure.json").exists()

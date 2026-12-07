@@ -33,10 +33,17 @@ class EndOfDocument(CaptureError):
 class VerificationFailure(CaptureError):
     """A round-trip verification step could not be trusted."""
 
-    def __init__(self, reason: str, phase: str):
+    def __init__(
+        self,
+        reason: str,
+        phase: str,
+        *,
+        images: dict[str, bytes] | None = None,
+    ):
         super().__init__(f"{reason} during {phase}")
         self.reason = reason
         self.phase = phase
+        self.images = images or {}
 
 @dataclass(frozen=True)
 class VerifiedTransition:
@@ -180,6 +187,38 @@ class CaptureStore:
             encoding="utf-8",
         )
         temporary_path.replace(status_path)
+
+    def save_verification_failure(
+        self,
+        *,
+        capture_index: int,
+        reason: str,
+        phase: str,
+        images: dict[str, bytes],
+    ) -> Path:
+        failure_dir = (
+            self.output_dir
+            / "diagnostics"
+            / f"verification-failure-{capture_index:06d}"
+        )
+        failure_dir.mkdir(parents=True, exist_ok=False)
+
+        for name, image in images.items():
+            (failure_dir / f"{name}.png").write_bytes(image)
+
+        failure_record = {
+            "capture_index": capture_index,
+            "reason": reason,
+            "phase": phase,
+            "images": sorted(images),
+        }
+
+        (failure_dir / "failure.json").write_text(
+            json.dumps(failure_record, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+        return failure_dir
 
     def _find_next_index(self) -> int:
         indices = []
@@ -328,7 +367,13 @@ class CaptureEngine:
             raise VerificationFailure(
                 "backward_content_mismatch",
                 "backward",
+                images={
+                    "before": before,
+                    "candidate": candidate,
+                    "returned": returned,
+                },
             )
+
 
         # A' -> B2
         repeated = self._verified_leg(
@@ -347,7 +392,14 @@ class CaptureEngine:
             raise VerificationFailure(
                 "forward_repeat_mismatch",
                 "forward_repeat",
+                images={
+                    "before": before,
+                    "candidate": candidate,
+                    "returned": returned,
+                    "repeated": repeated,
+                },
             )
+
 
         transition = VerifiedTransition(
             before_sha256=digest(before),
@@ -361,7 +413,17 @@ class CaptureEngine:
         return repeated, transition
 
     def advance_verified_once(self) -> tuple[Capture, VerifiedTransition]:
-        content_image, transition = self.verify_round_trip()
+        try:
+            content_image, transition = self.verify_round_trip()
+        except VerificationFailure as exc:
+            if exc.images:
+                self.store.save_verification_failure(
+                    capture_index=self.store.next_index,
+                    reason=exc.reason,
+                    phase=exc.phase,
+                    images=exc.images,
+                )
+            raise
 
         raw = self.page.screenshot()
 
