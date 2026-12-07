@@ -360,6 +360,20 @@ class CaptureEngine:
 
         return repeated, transition
 
+    def advance_verified_once(self) -> tuple[Capture, VerifiedTransition]:
+        content_image, transition = self.verify_round_trip()
+
+        raw = self.page.screenshot()
+
+        capture = self.store.save(
+            raw_viewport=raw,
+            content_image=content_image,
+            reason="round_trip_verified",
+            footer=self.reader.footer_text(),
+        )
+
+        return capture, transition
+
     def advance_once(self) -> Capture:
         if self.reader.at_end():
             raise EndOfDocument("reader reports end of document")

@@ -353,3 +353,75 @@ def test_verify_round_trip_accepts_delayed_previous(page, tmp_path):
     assert page.evaluate("window.syntheticReader.getState().index") == 1
     assert transition.back_match is True
     assert transition.forward_repeat_match is True
+
+def test_advance_verified_once_saves_verified_capture(page, tmp_path):
+    from dzsrip.capture.engine import CaptureEngine, CaptureStore
+    from dzsrip.capture.reader import SelectorReaderAdapter
+    from dzsrip.readers.config import load_reader_config
+
+    config = load_reader_config(
+        Path(__file__).parent
+        / "fixtures"
+        / "synthetic_reader"
+        / "synthetic.toml"
+    )
+    reader = SelectorReaderAdapter(page, config)
+    store = CaptureStore(tmp_path)
+    engine = CaptureEngine(
+        page,
+        reader,
+        store,
+        timeout_ms=1000,
+        sample_interval_ms=50,
+        stable_samples=2,
+    )
+
+    page.evaluate("window.syntheticReader.setIndex(0)")
+
+    capture, transition = engine.advance_verified_once()
+
+    assert capture.index == 1
+    assert capture.reason == "round_trip_verified"
+    assert transition.back_match is True
+    assert transition.forward_repeat_match is True
+
+    assert (tmp_path / "raw" / "000001.png").exists()
+    assert (tmp_path / "content" / "000001.png").exists()
+
+def test_advance_verified_once_does_not_save_failed_capture(page, tmp_path):
+    from dzsrip.capture.engine import (
+        CaptureEngine,
+        CaptureStore,
+        VerificationFailure,
+    )
+    from dzsrip.capture.reader import SelectorReaderAdapter
+    from dzsrip.readers.config import load_reader_config
+
+    config = load_reader_config(
+        Path(__file__).parent
+        / "fixtures"
+        / "synthetic_reader"
+        / "synthetic.toml"
+    )
+    reader = SelectorReaderAdapter(page, config)
+    store = CaptureStore(tmp_path)
+    engine = CaptureEngine(
+        page,
+        reader,
+        store,
+        timeout_ms=1000,
+        sample_interval_ms=50,
+        stable_samples=2,
+    )
+
+    page.evaluate("window.syntheticReader.setIndex(0)")
+    page.evaluate(
+        "window.syntheticReader.setPreviousWrongTarget(true)"
+    )
+
+    with pytest.raises(VerificationFailure):
+        engine.advance_verified_once()
+
+    assert list((tmp_path / "raw").glob("*.png")) == []
+    assert list((tmp_path / "content").glob("*.png")) == []
+    assert not (tmp_path / "manifest.jsonl").exists()
