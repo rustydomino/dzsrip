@@ -1,6 +1,7 @@
 name = "kindle"
 content_selector = "#kr-renderer"
 next_button_name = "Next page"
+previous_button_name = "Previous page"
 footer_selector = '[item-i-d="reader-footer-title"] .text-div'
 default_url = "https://read.amazon.com/"
 end_strategy = "next_control_absent"

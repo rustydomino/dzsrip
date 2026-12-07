@@ -32,7 +32,7 @@ def test_kindle_config_contains_verified_selectors():
     assert config.name == "kindle"
     assert config.content_selector == "#kr-renderer"
     assert config.next_button_name == "Next page"
-    assert config.previous_button_name is None
+    assert config.previous_button_name == "Previous page"
 
 
 def test_previous_button_name_is_optional(tmp_path: Path):

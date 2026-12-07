@@ -399,6 +399,32 @@ def test_advance_verified_once_saves_verified_capture(page, tmp_path):
     assert (tmp_path / "raw" / "000001.png").exists()
     assert (tmp_path / "content" / "000001.png").exists()
 
+    import json
+
+    manifest_record = json.loads(
+        (tmp_path / "manifest.jsonl").read_text(encoding="utf-8")
+    )
+
+    assert manifest_record["verification"]["back_match"] is True
+    assert manifest_record["verification"]["forward_repeat_match"] is True
+
+    assert (
+        manifest_record["verification"]["before_sha256"]
+        == transition.before_sha256
+    )
+    assert (
+        manifest_record["verification"]["candidate_sha256"]
+        == transition.candidate_sha256
+    )
+    assert (
+        manifest_record["verification"]["returned_sha256"]
+        == transition.returned_sha256
+    )
+    assert (
+        manifest_record["verification"]["repeated_sha256"]
+        == transition.repeated_sha256
+    )
+
 def test_advance_verified_once_does_not_save_failed_capture(page, tmp_path):
     from dzsrip.capture.engine import (
         CaptureEngine,

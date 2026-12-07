@@ -162,3 +162,31 @@ def test_save_verification_failure(tmp_path):
         "candidate",
         "returned",
     ]
+
+def test_capture_store_writes_verification_metadata(tmp_path):
+    import json
+
+    from dzsrip.capture.engine import CaptureStore
+
+    store = CaptureStore(tmp_path)
+
+    store.save(
+        raw_viewport=b"raw",
+        content_image=b"content",
+        reason="round_trip_verified",
+        footer=None,
+        verification={
+            "back_match": True,
+            "forward_repeat_match": True,
+        },
+    )
+
+    record = json.loads(
+        (tmp_path / "manifest.jsonl").read_text(encoding="utf-8")
+    )
+
+    assert record["reason"] == "round_trip_verified"
+    assert record["verification"] == {
+        "back_match": True,
+        "forward_repeat_match": True,
+    }

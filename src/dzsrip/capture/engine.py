@@ -236,6 +236,7 @@ class CaptureStore:
         content_image: bytes,
         reason: str,
         footer: str | None,
+        verification: str | None = None,
     ) -> Capture:
         index = self.next_index
         filename = f"{index:06d}.png"
@@ -260,8 +261,15 @@ class CaptureStore:
             content_sha256=digest(content_image),
             footer=footer,
         )
+        record = capture.__dict__.copy()
+
+        if verification is not None:
+            record["verification"] = verification
+
         with self.manifest_path.open("a", encoding="utf-8") as stream:
-            stream.write(json.dumps(capture.__dict__) + "\n")
+            stream.write(json.dumps(record) + "\n")
+
+
         self.next_index += 1
         return capture
 
@@ -432,6 +440,14 @@ class CaptureEngine:
             content_image=content_image,
             reason="round_trip_verified",
             footer=self.reader.footer_text(),
+            verification={
+                "before_sha256": transition.before_sha256,
+                "candidate_sha256": transition.candidate_sha256,
+                "returned_sha256": transition.returned_sha256,
+                "repeated_sha256": transition.repeated_sha256,
+                "back_match": transition.back_match,
+                "forward_repeat_match": transition.forward_repeat_match,
+            },
         )
 
         return capture, transition
