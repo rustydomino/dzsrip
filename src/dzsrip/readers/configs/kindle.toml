@@ -5,3 +5,4 @@ previous_button_name = "Previous page"
 footer_selector = '[item-i-d="reader-footer-title"] .text-div'
 default_url = "https://read.amazon.com/"
 end_strategy = "next_control_absent"
+end_min_progress_percent = 98

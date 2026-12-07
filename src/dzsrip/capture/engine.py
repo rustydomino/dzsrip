@@ -12,7 +12,11 @@ from PIL import Image, ImageChops
 
 from playwright.sync_api import Page
 
-from .reader import ReaderAdapter, ReaderOperationUnavailable
+from .reader import (
+    ReaderAdapter, 
+    ReaderMetadata,
+    ReaderOperationUnavailable,
+)
 
 
 class CaptureError(RuntimeError):
@@ -238,8 +242,9 @@ class CaptureStore:
         raw_viewport: bytes,
         content_image: bytes,
         reason: str,
-        footer: str | None,
+        footer: str | None = None,
         verification: dict[str, object] | None = None,
+        metadata: ReaderMetadata | None = None,
     ) -> Capture:
         index = self.next_index
         filename = f"{index:06d}.png"
@@ -268,6 +273,9 @@ class CaptureStore:
 
         if verification is not None:
             record["verification"] = verification
+
+        if metadata is not None:
+            record["metadata"] = asdict(metadata)
 
         with self.manifest_path.open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(record) + "\n")
@@ -298,11 +306,14 @@ class CaptureEngine:
     def capture_current(self, reason: str) -> Capture:
         raw = self.page.screenshot()
         content = self.reader.content_locator().screenshot()
+        metadata = self.reader.read_metadata()
+
         return self.store.save(
             raw_viewport=raw,
             content_image=content,
             reason=reason,
-            footer=self.reader.footer_text(),
+            footer=metadata.raw.get("footer"),
+            metadata=metadata,
         )
 
     def _verified_leg(
@@ -445,11 +456,13 @@ class CaptureEngine:
 
         raw = self.page.screenshot()
 
+        metadata = self.reader.read_metadata()
         capture = self.store.save(
             raw_viewport=raw,
             content_image=content_image,
             reason="round_trip_verified",
-            footer=self.reader.footer_text(),
+            footer=metadata.raw.get("footer"),
+            metadata=metadata,
             verification={
                 "before_sha256": transition.before_sha256,
                 "candidate_sha256": transition.candidate_sha256,
@@ -482,9 +495,12 @@ class CaptureEngine:
             stable_samples=self.stable_samples,
         )
         raw = self.page.screenshot()
+        metadata = self.reader.read_metadata()
+
         return self.store.save(
             raw_viewport=raw,
             content_image=after,
             reason="changed_and_stable; sequence_unverified",
-            footer=self.reader.footer_text(),
+            footer=metadata.raw.get("footer"),
+            metadata=metadata,
         )

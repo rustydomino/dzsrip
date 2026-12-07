@@ -15,6 +15,7 @@ class ReaderConfig:
     footer_selector: str | None = None
     default_url: str | None = None
     end_strategy: str = "none"
+    end_min_progress_percent: int | None = None
 
 
 def reader_config_from_values(values: dict, source: str) -> ReaderConfig:
@@ -40,6 +41,18 @@ def reader_config_from_values(values: dict, source: str) -> ReaderConfig:
     if end_strategy not in {"none", "next_control_absent"}:
         raise ValueError(f"{source}: unsupported end_strategy: {end_strategy}")
 
+    end_min_progress_percent = values.get("end_min_progress_percent")
+
+    if end_min_progress_percent is not None:
+        if (
+            type(end_min_progress_percent) is not int
+            or not 0 <= end_min_progress_percent <= 100
+        ):
+            raise ValueError(
+                f"{source}: end_min_progress_percent must be "
+                "an integer between 0 and 100 or omitted"
+            )
+
     return ReaderConfig(
         name=values["name"],
         content_selector=values["content_selector"],
@@ -48,6 +61,7 @@ def reader_config_from_values(values: dict, source: str) -> ReaderConfig:
         footer_selector=footer_selector,
         default_url=default_url,
         end_strategy=end_strategy,
+        end_min_progress_percent=end_min_progress_percent,
     )
 
 

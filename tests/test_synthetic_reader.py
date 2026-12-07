@@ -509,3 +509,52 @@ def test_advance_verified_once_does_not_save_failed_capture(page, tmp_path):
         "candidate",
         "returned",
     ]
+
+def test_reader_metadata_without_percentage(page: Page):
+    from dzsrip.capture.reader import SelectorReaderAdapter
+    from dzsrip.readers.config import load_reader_config
+
+    config = load_reader_config(
+        Path(__file__).parent
+        / "fixtures"
+        / "synthetic_reader"
+        / "synthetic.toml"
+    )
+    reader = SelectorReaderAdapter(page, config)
+
+    metadata = reader.read_metadata()
+
+    assert metadata.raw == {"footer": "Page 7 of 10"}
+    assert metadata.progress_percent is None
+
+def test_reader_metadata_with_percentage(page: Page):
+    from dataclasses import replace
+
+    from dzsrip.capture.reader import SelectorReaderAdapter
+    from dzsrip.readers.config import load_reader_config
+
+    config = load_reader_config(
+        Path(__file__).parent
+        / "fixtures"
+        / "synthetic_reader"
+        / "synthetic.toml"
+    )
+    config = replace(config, footer_selector="#progress")
+    reader = SelectorReaderAdapter(page, config)
+
+    metadata = reader.read_metadata()
+
+    assert metadata.progress_percent == 0.0
+
+    page.evaluate("window.syntheticReader.setIndex(4)")
+
+    metadata = reader.read_metadata()
+
+    assert metadata.progress_percent == 80.0
+    assert metadata.raw == {"footer": "80%"}
+
+    page.evaluate("window.syntheticReader.setIndex(5)")
+
+    metadata = reader.read_metadata()
+
+    assert metadata.progress_percent == 100.0

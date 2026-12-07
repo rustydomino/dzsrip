@@ -1,10 +1,37 @@
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from playwright.sync_api import Locator, Page
 
 from dzsrip.readers.config import ReaderConfig
+
+@dataclass(frozen=True)
+class ReaderMetadata:
+    progress_percent: float | None = None
+    raw: dict[str, str] = field(default_factory=dict)
+
+
+def parse_progress_percent(text: str | None) -> float | None:
+    if not text:
+        return None
+
+    matches = re.findall(
+        r"(?<![\w.,+-])([0-9]+(?:\.[0-9]+)?)\s*%",
+        text,
+    )
+
+    if len(matches) != 1:
+        return None
+
+    percent = float(matches[0])
+
+    if not 0 <= percent <= 100:
+        return None
+
+    return percent
 
 class ReaderOperationUnavailable(RuntimeError):
     """The configured reader does not support a requested operation."""
@@ -23,6 +50,8 @@ class ReaderAdapter(Protocol):
     def at_end(self) -> bool: ...
 
     def footer_text(self) -> str | None: ...
+
+    def read_metadata(self) -> ReaderMetadata: ...
 
 
 class SelectorReaderAdapter:
@@ -80,3 +109,11 @@ class SelectorReaderAdapter:
             return self.footer.inner_text(timeout=1000).strip()
         except Exception:
             return None
+
+    def read_metadata(self) -> ReaderMetadata:
+        footer = self.footer_text()
+
+        return ReaderMetadata(
+            progress_percent=parse_progress_percent(footer),
+            raw={"footer": footer} if footer is not None else {},
+        )

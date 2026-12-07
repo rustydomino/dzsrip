@@ -190,3 +190,44 @@ def test_capture_store_writes_verification_metadata(tmp_path):
         "back_match": True,
         "forward_repeat_match": True,
     }
+
+def test_capture_store_saves_reader_metadata(tmp_path):
+    import json
+
+    from dzsrip.capture.reader import ReaderMetadata
+
+    store = CaptureStore(tmp_path)
+
+    metadata = ReaderMetadata(
+        progress_percent=42.0,
+        raw={
+            "header": "Chapter 7",
+            "progress_bar": "0.42",
+        },
+    )
+
+    image = make_png(
+        [(255, 255, 255)] * 100,
+        (10, 10),
+    )
+
+    store.save(
+        raw_viewport=image,
+        content_image=image,
+        reason="test metadata",
+        metadata=metadata,
+    )
+
+    record = json.loads(
+        (tmp_path / "manifest.jsonl").read_text(
+            encoding="utf-8"
+        )
+    )
+
+    assert record["metadata"] == {
+        "progress_percent": 42.0,
+        "raw": {
+            "header": "Chapter 7",
+            "progress_bar": "0.42",
+        },
+    }
