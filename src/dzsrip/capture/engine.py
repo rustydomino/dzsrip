@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -53,6 +53,8 @@ class VerifiedTransition:
     repeated_sha256: str
     back_match: bool
     forward_repeat_match: bool
+    back_difference: PixelDifference
+    forward_repeat_difference: PixelDifference
 
 @dataclass(frozen=True)
 class Capture:
@@ -101,6 +103,11 @@ def compare_png_pixels(first: bytes, second: bytes) -> PixelDifference:
         max_channel_delta=max(raw, default=0),
     )
 
+def pixel_difference_is_equivalent(difference: PixelDifference) -> bool:
+    return (
+        difference.different_pixels <= 10
+        and difference.max_channel_delta <= 64
+    )
 
 def pngs_visually_equivalent(first: bytes, second: bytes) -> bool:
     # Fast path: most comparisons need no image decoding at all.
@@ -108,11 +115,7 @@ def pngs_visually_equivalent(first: bytes, second: bytes) -> bool:
         return True
 
     difference = compare_png_pixels(first, second)
-
-    return (
-        difference.different_pixels <= 10
-        and difference.max_channel_delta <= 64
-    )
+    return pixel_difference_is_equivalent(difference)
 
 def wait_for_change_and_stability(
     page: Page,
@@ -236,7 +239,7 @@ class CaptureStore:
         content_image: bytes,
         reason: str,
         footer: str | None,
-        verification: str | None = None,
+        verification: dict[str, object] | None = None,
     ) -> Capture:
         index = self.next_index
         filename = f"{index:06d}.png"
@@ -370,7 +373,9 @@ class CaptureEngine:
             unstable_reason="backward_unstable",
         )
 
-        back_match = pngs_visually_equivalent(returned, before)
+        back_difference = compare_png_pixels(returned, before)
+        back_match = pixel_difference_is_equivalent(back_difference)
+
         if not back_match:
             raise VerificationFailure(
                 "backward_content_mismatch",
@@ -393,7 +398,10 @@ class CaptureEngine:
             unstable_reason="forward_unstable",
         )
 
-        forward_repeat_match = pngs_visually_equivalent(repeated, candidate)
+        forward_repeat_difference = compare_png_pixels(repeated, candidate)
+        forward_repeat_match = pixel_difference_is_equivalent(
+            forward_repeat_difference
+        )
 
         if not forward_repeat_match:
 
@@ -416,6 +424,8 @@ class CaptureEngine:
             repeated_sha256=digest(repeated),
             back_match=back_match,
             forward_repeat_match=forward_repeat_match,
+            back_difference=back_difference,
+            forward_repeat_difference=forward_repeat_difference,
         )
 
         return repeated, transition
@@ -447,6 +457,10 @@ class CaptureEngine:
                 "repeated_sha256": transition.repeated_sha256,
                 "back_match": transition.back_match,
                 "forward_repeat_match": transition.forward_repeat_match,
+                "back_difference": asdict(transition.back_difference),
+                "forward_repeat_difference": asdict(
+                    transition.forward_repeat_difference
+                ),
             },
         )
 

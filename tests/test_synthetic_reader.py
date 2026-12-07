@@ -425,6 +425,26 @@ def test_advance_verified_once_saves_verified_capture(page, tmp_path):
         == transition.repeated_sha256
     )
 
+    from dataclasses import asdict
+
+    verification = manifest_record["verification"]
+
+    assert verification["back_difference"] == asdict(
+        transition.back_difference
+    )
+    assert verification["forward_repeat_difference"] == asdict(
+        transition.forward_repeat_difference
+    )
+
+    for difference in (
+        verification["back_difference"],
+        verification["forward_repeat_difference"],
+    ):
+        assert difference["total_pixels"] > 0
+        assert 0 <= difference["different_pixels"] <= 10
+        assert 0 <= difference["max_channel_delta"] <= 64
+
+
 def test_advance_verified_once_does_not_save_failed_capture(page, tmp_path):
     from dzsrip.capture.engine import (
         CaptureEngine,
