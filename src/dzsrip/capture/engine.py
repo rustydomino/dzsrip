@@ -230,6 +230,42 @@ class CaptureStore:
 
         return failure_dir
 
+    def save_end_confirmation_failure(
+        self,
+        *,
+        last_index: int,
+        reason: str,
+        images: dict[str, bytes],
+        observations: list[dict[str, object]],
+        threshold: int | None,
+        metadata: ReaderMetadata | None,
+    ) -> Path:
+        failure_dir = (
+            self.output_dir
+            / "diagnostics"
+            / f"end-confirmation-failure-{last_index:06d}"
+        )
+        failure_dir.mkdir(parents=True, exist_ok=False)
+
+        for name, image in images.items():
+            (failure_dir / f"{name}.png").write_bytes(image)
+
+        record = {
+            "last_capture_index": last_index,
+            "reason": reason,
+            "images": sorted(images),
+            "observations": observations,
+            "end_min_progress_percent": threshold,
+            "metadata": asdict(metadata) if metadata is not None else None,
+        }
+
+        (failure_dir / "failure.json").write_text(
+            json.dumps(record, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+        return failure_dir
+
     def _find_next_index(self) -> int:
         indices = []
         for path in self.content_dir.glob("*.png"):
@@ -362,57 +398,75 @@ class CaptureEngine:
         if not self.reader.at_end():
             return
 
+        started = time.monotonic()
         last_index = self.store.next_index - 1
+        images: dict[str, bytes] = {}
+        observations: list[dict[str, object]] = [
+            {"phase": "initial", "elapsed_ms": 0, "at_end": True}
+        ]
+        threshold = None
+        metadata = None
+
+        def failure(reason: str) -> UnconfirmedEnd:
+            self.store.save_end_confirmation_failure(
+                last_index=last_index,
+                reason=reason,
+                images=images,
+                observations=observations,
+                threshold=threshold,
+                metadata=metadata,
+            )
+            return UnconfirmedEnd(reason)
+
         last_path = self.store.content_dir / f"{last_index:06d}.png"
         if last_index < 1 or not last_path.is_file():
-            raise UnconfirmedEnd("no saved content to confirm end against")
+            raise failure("no saved content to confirm end against")
 
         reference = last_path.read_bytes()
+        images["reference"] = reference
         content = self.reader.content_locator()
 
-        # Sample immediately, then five more times at 200 ms intervals.
-        for sample in range(6):
-            if sample:
-                self.page.wait_for_timeout(200)
-
+        def observe(phase: str) -> bool:
             latest = content.screenshot()
+            images["latest"] = latest
+            observation = {
+                "phase": phase,
+                "elapsed_ms": round((time.monotonic() - started) * 1000),
+                "content_sha256": digest(latest),
+                "content_match": False,
+                "at_end": None,
+            }
+            observations.append(observation)
+
             try:
                 matches = pngs_visually_equivalent(reference, latest)
             except ValueError as exc:
-                raise UnconfirmedEnd(
-                    "content size changed during end check"
-                ) from exc
+                raise failure(f"content size changed during {phase}") from exc
 
+            observation["content_match"] = matches
             if not matches:
-                raise UnconfirmedEnd("content changed during end check")
+                raise failure(f"content changed during {phase}")
 
-            if not self.reader.at_end():
+            at_end = self.reader.at_end()
+            observation["at_end"] = at_end
+            return at_end
+
+        for sample in range(6):
+            if sample:
+                self.page.wait_for_timeout(200)
+            if not observe("end check"):
                 return
 
         threshold = self.reader.end_min_progress_percent()
-
         if threshold is not None:
-            progress = self.reader.read_metadata().progress_percent
+            metadata = self.reader.read_metadata()
+            progress = metadata.progress_percent
 
-            try:
-                matches = pngs_visually_equivalent(
-                    reference, content.screenshot()
-                )
-            except ValueError as exc:
-                raise UnconfirmedEnd(
-                    "content size changed during metadata check"
-                ) from exc
-
-            if not matches:
-                raise UnconfirmedEnd(
-                    "content changed during metadata check"
-                )
-
-            if not self.reader.at_end():
+            if not observe("metadata check"):
                 return
 
             if progress is None or not threshold <= progress <= 100:
-                raise UnconfirmedEnd(
+                raise failure(
                     f"end progress {progress!r} does not meet required {threshold}%"
                 )
 

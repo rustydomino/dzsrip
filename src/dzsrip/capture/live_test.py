@@ -14,6 +14,7 @@ from .engine import (
     CaptureStore,
     NoVisualChange,
     StabilityTimeout,
+    UnconfirmedEnd,
     VerificationFailure,
 )
 from .reader import SelectorReaderAdapter
@@ -47,7 +48,7 @@ def run_capture_test(
         raise ValueError("count must be at least 1")
 
     if mode not in {"fast", "verified"}:
-        raise valueError(",mode must be 'fast' or 'verified'")
+        raise ValueError(",mode must be 'fast' or 'verified'")
 
     target_url = url or config.default_url
     if not target_url:
@@ -147,9 +148,9 @@ def run_capture_test(
 
                 print(
                     "CAPTURE STOPPED: round-trip verification failed: "
-                    f"(error.reason) during (error.phase)"
+                    f"{error.reason} during {error.phase}"
                 )
-                return false
+                return False
 
             if isinstance(error, EndOfDocument):
                 store.write_run_status(
@@ -162,7 +163,9 @@ def run_capture_test(
                 print("COMPLETED: reader reports end of document.")
                 return True
             print(f"CAPTURE FAILED: {error}")
-            if isinstance(error, NoVisualChange):
+            if isinstance(error, UnconfirmedEnd):
+                reason = "unconfirmed_end"
+            elif isinstance(error, NoVisualChange):
                 reason = "no_visual_change"
             elif isinstance(error, StabilityTimeout):
                 reason = "unstable_screen"

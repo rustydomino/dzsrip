@@ -336,3 +336,96 @@ def test_end_progress_policy(tmp_path, threshold, progress, scenario, expected):
 
     assert store.next_index == 2
     reader.request_next.assert_not_called()
+
+@pytest.mark.parametrize(
+    "scenario", ["low_progress", "changed_content", "confirmed"]
+)
+def test_end_confirmation_diagnostics(tmp_path, scenario):
+    import json
+    from hashlib import sha256
+    from unittest.mock import Mock
+
+    from dzsrip.capture.engine import EndOfDocument, UnconfirmedEnd
+    from dzsrip.capture.reader import ReaderMetadata
+
+    reference = make_png([(255, 255, 255)] * 100, (10, 10))
+    changed = make_png([(0, 0, 0)] * 100, (10, 10))
+
+    store = CaptureStore(tmp_path)
+    store.save(
+        raw_viewport=reference,
+        content_image=reference,
+        reason="initial",
+    )
+
+    manifest = tmp_path / "manifest.jsonl"
+    original_manifest = manifest.read_bytes()
+
+    reader = Mock()
+    reader.at_end.return_value = True
+    reader.end_min_progress_percent.return_value = 100
+    reader.read_metadata.return_value = ReaderMetadata(
+        progress_percent=42.0 if scenario == "low_progress" else 100.0,
+        raw={"footer": "42%" if scenario == "low_progress" else "100%"},
+    )
+
+    screenshot = reader.content_locator.return_value.screenshot
+    screenshot.return_value = reference
+
+    if scenario == "changed_content":
+        screenshot.side_effect = [reference, changed]
+
+    engine = CaptureEngine(Mock(), reader, store)
+
+    failure_dir = (
+        tmp_path / "diagnostics" / "end-confirmation-failure-000001"
+    )
+
+    if scenario == "confirmed":
+        with pytest.raises(EndOfDocument):
+            engine._check_for_end()
+        assert not failure_dir.exists()
+
+    else:
+        with pytest.raises(UnconfirmedEnd) as exc:
+            engine._check_for_end()
+
+        record = json.loads(
+            (failure_dir / "failure.json").read_text()
+        )
+
+        assert record["reason"] == str(exc.value)
+        assert record["last_capture_index"] == 1
+        assert record["images"] == ["latest", "reference"]
+        assert (failure_dir / "reference.png").read_bytes() == reference
+
+        latest = changed if scenario == "changed_content" else reference
+        assert (failure_dir / "latest.png").read_bytes() == latest
+
+        observations = record["observations"]
+        assert observations[0]["at_end"] is True
+        assert observations[-1]["content_sha256"] == sha256(latest).hexdigest()
+
+        elapsed = [item["elapsed_ms"] for item in observations]
+        assert elapsed == sorted(elapsed)
+
+        if scenario == "low_progress":
+            assert len(observations) == 8
+            assert observations[-1]["phase"] == "metadata check"
+            assert observations[-1]["content_match"] is True
+            assert observations[-1]["at_end"] is True
+            assert record["end_min_progress_percent"] == 100
+            assert record["metadata"] == {
+                "progress_percent": 42.0,
+                "raw": {"footer": "42%"},
+            }
+        else:
+            assert len(observations) == 3
+            assert observations[-1]["content_match"] is False
+            assert observations[-1]["at_end"] is None
+            assert record["metadata"] is None
+
+    assert manifest.read_bytes() == original_manifest
+    assert store.next_index == 2
+    assert len(list(store.content_dir.glob("*.png"))) == 1
+    assert len(list((tmp_path / "raw").glob("*.png"))) == 1
