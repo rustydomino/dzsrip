@@ -1,0 +1,177 @@
+import json
+import re
+from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
+
+from PIL import Image
+
+def _check_capture_images(
+    run_dir: Path,
+    record: dict,
+    index: int,
+    errors: list[str],
+) -> None:
+    for field, directory in (
+        ("raw_viewport", "raw"),
+        ("content_image", "content"),
+    ):
+        relative = f"{directory}/{index:06d}.png"
+
+        if record.get(field) != relative:
+            errors.append(f"capture {index}: invalid {field} path")
+            continue
+
+        try:
+            data = (run_dir / relative).read_bytes()
+        except OSError as error:
+            errors.append(f"{relative}: cannot read image: {error}")
+            continue
+
+        if field == "content_image":
+            if sha256(data).hexdigest() != record.get("content_sha256"):
+                errors.append(f"{relative}: SHA-256 mismatch")
+
+        try:
+            with Image.open(BytesIO(data)) as image:
+                if image.format != "PNG":
+                    raise ValueError("expected PNG format")
+                image.verify()
+
+            with Image.open(BytesIO(data)) as image:
+                image.load()
+
+        except (
+            OSError,
+            ValueError,
+            SyntaxError,
+            Image.DecompressionBombError,
+        ) as error:
+            errors.append(f"{relative}: invalid PNG: {error}")
+
+def _check_verification(
+    record: dict,
+    index: int,
+    previous_hash: str | None,
+    errors: list[str],
+) -> None:
+    content_hash = record.get("content_sha256")
+
+    if not isinstance(content_hash, str) or re.fullmatch(
+        r"[0-9a-f]{64}", content_hash
+    ) is None:
+        errors.append(f"capture {index}: invalid content_sha256")
+
+    if index == 1:
+        return
+
+    verification = record.get("verification")
+
+    if (
+        record.get("reason") != "round_trip_verified"
+        or not isinstance(verification, dict)
+    ):
+        errors.append(f"capture {index}: missing round-trip verification")
+        return
+
+    for field in (
+        "before_sha256",
+        "candidate_sha256",
+        "returned_sha256",
+        "repeated_sha256",
+    ):
+        value = verification.get(field)
+        if not isinstance(value, str) or re.fullmatch(
+            r"[0-9a-f]{64}", value
+        ) is None:
+            errors.append(f"capture {index}: invalid {field}")
+
+    if verification.get("before_sha256") != previous_hash:
+        errors.append(f"capture {index}: broken preceding hash link")
+
+    if verification.get("repeated_sha256") != content_hash:
+        errors.append(
+            f"capture {index}: saved content hash differs from repeated hash"
+        )
+
+    for field in ("back_match", "forward_repeat_match"):
+        if verification.get(field) is not True:
+            errors.append(f"capture {index}: {field} is not true")
+
+def validate_manifest(
+    run_dir: str | Path,
+    *,
+    check_images: bool = False,
+    check_verification: bool = False,
+) -> dict[str, object]:
+    run_dir = Path(run_dir)
+    errors: list[str] = []
+    record_count = 0
+    screens_saved = None
+    run_status = None
+    previous_hash = None
+
+    try:
+        text = (run_dir / "manifest.jsonl").read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        errors.append(f"cannot read manifest: {error}")
+    else:
+        for line_number, line in enumerate(text.splitlines(), start=1):
+            try:
+                record = json.loads(line)
+            except ValueError:
+                errors.append(f"manifest line {line_number}: invalid JSON")
+                continue
+
+            if not isinstance(record, dict):
+                errors.append(
+                    f"manifest line {line_number}: expected an object"
+                )
+                continue
+
+            record_count += 1
+            index = record.get("index")
+            if type(index) is not int or index != line_number:
+                errors.append(
+                    f"manifest line {line_number}: expected index "
+                    f"{line_number}, got {index!r}"
+                )
+            else:
+                if check_images:
+                    _check_capture_images(run_dir, record, index, errors)
+                if check_verification:
+                    _check_verification(
+                        record, index, previous_hash, errors
+                    )
+
+            previous_hash = record.get("content_sha256")
+
+    try:
+        run = json.loads(
+            (run_dir / "run.json").read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError) as error:
+        errors.append(f"cannot read run status: {error}")
+    else:
+        if not isinstance(run, dict):
+            errors.append("run.json: expected an object")
+        else:
+            screens_saved = run.get("screens_saved")
+            run_status = run.get("run_status")
+            if type(screens_saved) is not int or screens_saved < 0:
+                errors.append("run.json: invalid screens_saved")
+            elif screens_saved != record_count:
+                errors.append(
+                    f"run.json: screens_saved is {screens_saved}, "
+                    f"but manifest contains {record_count} records"
+                )
+
+    return {
+        "valid": not errors,
+        "run_status": run_status,
+        "screens_saved": screens_saved,
+        "manifest_records": record_count,
+        "image_checks_enabled": check_images,
+        "verification_checks_enabled": check_verification,
+        "errors": errors,
+    }

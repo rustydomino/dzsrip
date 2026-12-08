@@ -1,0 +1,202 @@
+import json
+
+import pytest
+
+from dzsrip.capture.validator import validate_manifest
+
+
+@pytest.mark.parametrize(
+    "manifest, saved, status, expected_error",
+    [
+        ('{"index": 1}\n{"index": 2}\n', 2, "completed", None),
+        ('{"index": 1}\n', 1, "interrupted", None),
+        ('{"index": 1}\n{"index": 3}\n', 2, "completed", "expected index 2"),
+        ('{"index": true}\n', 1, "completed", "expected index 1"),
+        ('not json\n', 1, "completed", "invalid JSON"),
+        ('{"index": 1}\n', 2, "completed", "screens_saved is 2"),
+        (None, 1, "completed", "cannot read manifest"),
+    ],
+)
+def test_validate_manifest(tmp_path, manifest, saved, status, expected_error):
+    if manifest is not None:
+        (tmp_path / "manifest.jsonl").write_text(
+            manifest, encoding="utf-8"
+        )
+
+    (tmp_path / "run.json").write_text(
+        json.dumps({"run_status": status, "screens_saved": saved}),
+        encoding="utf-8",
+    )
+
+    report = validate_manifest(tmp_path)
+
+    assert report["valid"] is (expected_error is None)
+    assert report["run_status"] == status
+
+    if expected_error is None:
+        assert report["manifest_records"] == saved
+        assert report["errors"] == []
+    else:
+        assert any(
+            expected_error in error for error in report["errors"]
+        )
+
+@pytest.mark.parametrize(
+    "scenario, expected_error",
+    [
+        ("valid", None),
+        ("missing_raw", "raw/000001.png: cannot read image"),
+        ("missing_content", "content/000001.png: cannot read image"),
+        ("changed_content", "content/000001.png: SHA-256 mismatch"),
+        ("corrupt_raw", "raw/000001.png: invalid PNG"),
+        ("corrupt_content", "content/000001.png: invalid PNG"),
+        ("wrong_format", "raw/000001.png: invalid PNG"),
+        ("wrong_path", "invalid content_image path"),
+    ],
+)
+def test_validate_capture_images(tmp_path, scenario, expected_error):
+    from hashlib import sha256
+
+    from PIL import Image
+
+    raw = tmp_path / "raw" / "000001.png"
+    content = tmp_path / "content" / "000001.png"
+
+    for path in (raw, content):
+        path.parent.mkdir()
+        Image.new("RGB", (10, 10), "white").save(path)
+
+    if scenario == "corrupt_content":
+        content.write_bytes(b"not a PNG")
+
+    record = {
+        "index": 1,
+        "raw_viewport": "raw/000001.png",
+        "content_image": "content/000001.png",
+        "content_sha256": sha256(content.read_bytes()).hexdigest(),
+    }
+
+    if scenario == "missing_raw":
+        raw.unlink()
+    elif scenario == "missing_content":
+        content.unlink()
+    elif scenario == "changed_content":
+        Image.new("RGB", (10, 10), "black").save(content)
+    elif scenario == "corrupt_raw":
+        raw.write_bytes(b"not a PNG")
+    elif scenario == "wrong_format":
+        Image.new("RGB", (10, 10), "white").save(raw, format="JPEG")
+    elif scenario == "wrong_path":
+        record["content_image"] = "../unrelated.png"
+
+    (tmp_path / "manifest.jsonl").write_text(
+        json.dumps(record) + "\n",
+        encoding="utf-8",
+    )
+
+    (tmp_path / "run.json").write_text(
+        json.dumps({
+            "run_status": "completed",
+            "screens_saved": 1,
+        }),
+        encoding="utf-8",
+    )
+
+    report = validate_manifest(tmp_path, check_images=True)
+
+    assert report["valid"] is (expected_error is None)
+    assert report["image_checks_enabled"] is True
+
+    if expected_error is not None:
+        assert any(
+            expected_error in error for error in report["errors"]
+        )
+    else:
+        assert report["errors"] == []
+
+    assert validate_manifest(tmp_path)["valid"] is True
+
+@pytest.mark.parametrize(
+    "scenario, expected_error",
+    [
+        ("valid", None),
+        ("tolerated_difference", None),
+        ("missing_verification", "missing round-trip verification"),
+        ("wrong_reason", "missing round-trip verification"),
+        ("broken_link", "broken preceding hash link"),
+        ("saved_mismatch", "saved content hash differs"),
+        ("invalid_candidate", "invalid candidate_sha256"),
+        ("back_failure", "back_match is not true"),
+        ("forward_failure", "forward_repeat_match is not true"),
+        ("invalid_initial_hash", "invalid content_sha256"),
+    ],
+)
+def test_validate_verification_chain(tmp_path, scenario, expected_error):
+    first = {
+        "index": 1,
+        "reason": "initial manual position",
+        "content_sha256": "a" * 64,
+    }
+
+    verification = {
+        "before_sha256": "a" * 64,
+        "candidate_sha256": "b" * 64,
+        "returned_sha256": "a" * 64,
+        "repeated_sha256": "b" * 64,
+        "back_match": True,
+        "forward_repeat_match": True,
+    }
+
+    second = {
+        "index": 2,
+        "reason": "round_trip_verified",
+        "content_sha256": "b" * 64,
+        "verification": verification,
+    }
+
+    if scenario == "tolerated_difference":
+        verification["returned_sha256"] = "c" * 64
+        verification["candidate_sha256"] = "d" * 64
+    elif scenario == "missing_verification":
+        del second["verification"]
+    elif scenario == "wrong_reason":
+        second["reason"] = "page_advanced"
+    elif scenario == "broken_link":
+        verification["before_sha256"] = "c" * 64
+    elif scenario == "saved_mismatch":
+        second["content_sha256"] = "c" * 64
+    elif scenario == "invalid_candidate":
+        verification["candidate_sha256"] = "invalid"
+    elif scenario == "back_failure":
+        verification["back_match"] = False
+    elif scenario == "forward_failure":
+        verification["forward_repeat_match"] = False
+    elif scenario == "invalid_initial_hash":
+        first["content_sha256"] = "invalid"
+
+    (tmp_path / "manifest.jsonl").write_text(
+        json.dumps(first) + "\n" + json.dumps(second) + "\n",
+        encoding="utf-8",
+    )
+
+    (tmp_path / "run.json").write_text(
+        json.dumps({
+            "run_status": "completed",
+            "screens_saved": 2,
+        }),
+        encoding="utf-8",
+    )
+
+    report = validate_manifest(tmp_path, check_verification=True)
+
+    assert report["valid"] is (expected_error is None)
+    assert report["verification_checks_enabled"] is True
+
+    if expected_error is None:
+        assert report["errors"] == []
+    else:
+        assert any(
+            expected_error in error for error in report["errors"]
+        )
+
+    assert validate_manifest(tmp_path)["valid"] is True
