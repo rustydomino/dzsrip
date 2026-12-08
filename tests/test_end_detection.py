@@ -40,6 +40,8 @@ def test_end_strategy_detects_absent_next_control(page: Page, tmp_path: Path):
     page.locator("#next").evaluate("element => element.remove()")
     assert reader.at_end() is True
 
+    engine.capture_current("initial")
+
     with pytest.raises(EndOfDocument):
         engine.advance_once()
 

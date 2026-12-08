@@ -231,3 +231,108 @@ def test_capture_store_saves_reader_metadata(tmp_path):
             "progress_bar": "0.42",
         },
     }
+
+@pytest.mark.parametrize("scenario", ["persistent", "recovers", "changed"])
+def test_end_confirmation(tmp_path, scenario):
+    from unittest.mock import Mock
+
+    from dzsrip.capture.engine import EndOfDocument, UnconfirmedEnd
+
+    reference = make_png([(255, 255, 255)] * 100, (10, 10))
+    changed = make_png([(0, 0, 0)] * 100, (10, 10))
+
+    store = CaptureStore(tmp_path)
+    store.save(
+        raw_viewport=reference,
+        content_image=reference,
+        reason="initial",
+    )
+
+    page = Mock()
+    reader = Mock()
+    reader.at_end.return_value = True
+    reader.end_min_progress_percent.return_value = None
+    reader.content_locator.return_value.screenshot.return_value = reference
+
+    engine = CaptureEngine(page, reader, store)
+
+    if scenario == "persistent":
+        with pytest.raises(EndOfDocument):
+            engine._check_for_end()
+        assert page.wait_for_timeout.call_count == 5
+
+    elif scenario == "recovers":
+        reader.at_end.side_effect = [True, True, False]
+        engine._check_for_end()
+        assert page.wait_for_timeout.call_count == 1
+
+    else:
+        reader.content_locator.return_value.screenshot.side_effect = [
+            reference, changed
+        ]
+        with pytest.raises(UnconfirmedEnd):
+            engine._check_for_end()
+
+    assert store.next_index == 2
+    reader.request_next.assert_not_called()
+
+@pytest.mark.parametrize(
+    "threshold, progress, scenario, expected",
+    [
+        (100, 100.0, "absent", "completed"),
+        (100, 99.0, "absent", "unconfirmed"),
+        (100, None, "absent", "unconfirmed"),
+        (100, 101.0, "absent", "unconfirmed"),
+        (98, 98.0, "absent", "completed"),
+        (100, 100.0, "present", "continue"),
+        (100, 100.0, "returns", "continue"),
+        (100, 100.0, "changed", "unconfirmed"),
+    ],
+)
+def test_end_progress_policy(tmp_path, threshold, progress, scenario, expected):
+    from unittest.mock import Mock
+
+    from dzsrip.capture.engine import EndOfDocument, UnconfirmedEnd
+    from dzsrip.capture.reader import ReaderMetadata
+
+    reference = make_png([(255, 255, 255)] * 100, (10, 10))
+    changed = make_png([(0, 0, 0)] * 100, (10, 10))
+
+    store = CaptureStore(tmp_path)
+    store.save(
+        raw_viewport=reference,
+        content_image=reference,
+        reason="initial",
+    )
+
+    reader = Mock()
+    reader.at_end.return_value = scenario != "present"
+    reader.end_min_progress_percent.return_value = threshold
+    reader.content_locator.return_value.screenshot.return_value = reference
+
+    def read_metadata():
+        if scenario == "returns":
+            reader.at_end.return_value = False
+        elif scenario == "changed":
+            reader.content_locator.return_value.screenshot.return_value = changed
+        return ReaderMetadata(progress_percent=progress)
+
+    reader.read_metadata.side_effect = read_metadata
+    engine = CaptureEngine(Mock(), reader, store)
+
+    if expected == "completed":
+        with pytest.raises(EndOfDocument):
+            engine._check_for_end()
+    elif expected == "unconfirmed":
+        with pytest.raises(UnconfirmedEnd):
+            engine._check_for_end()
+    else:
+        engine._check_for_end()
+
+    if scenario == "present":
+        reader.read_metadata.assert_not_called()
+    else:
+        reader.read_metadata.assert_called_once_with()
+
+    assert store.next_index == 2
+    reader.request_next.assert_not_called()

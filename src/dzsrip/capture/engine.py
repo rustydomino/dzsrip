@@ -34,6 +34,9 @@ class StabilityTimeout(CaptureError):
 class EndOfDocument(CaptureError):
     """The reader reports that no further screen is available."""
 
+class UnconfirmedEnd(CaptureError):
+    """The reader appeared to end, but completion could not be confirmed."""
+
 class VerificationFailure(CaptureError):
     """A round-trip verification step could not be trusted."""
 
@@ -355,9 +358,68 @@ class CaptureEngine:
                 phase,
             ) from exc
 
+    def _check_for_end(self) -> None:
+        if not self.reader.at_end():
+            return
+
+        last_index = self.store.next_index - 1
+        last_path = self.store.content_dir / f"{last_index:06d}.png"
+        if last_index < 1 or not last_path.is_file():
+            raise UnconfirmedEnd("no saved content to confirm end against")
+
+        reference = last_path.read_bytes()
+        content = self.reader.content_locator()
+
+        # Sample immediately, then five more times at 200 ms intervals.
+        for sample in range(6):
+            if sample:
+                self.page.wait_for_timeout(200)
+
+            latest = content.screenshot()
+            try:
+                matches = pngs_visually_equivalent(reference, latest)
+            except ValueError as exc:
+                raise UnconfirmedEnd(
+                    "content size changed during end check"
+                ) from exc
+
+            if not matches:
+                raise UnconfirmedEnd("content changed during end check")
+
+            if not self.reader.at_end():
+                return
+
+        threshold = self.reader.end_min_progress_percent()
+
+        if threshold is not None:
+            progress = self.reader.read_metadata().progress_percent
+
+            try:
+                matches = pngs_visually_equivalent(
+                    reference, content.screenshot()
+                )
+            except ValueError as exc:
+                raise UnconfirmedEnd(
+                    "content size changed during metadata check"
+                ) from exc
+
+            if not matches:
+                raise UnconfirmedEnd(
+                    "content changed during metadata check"
+                )
+
+            if not self.reader.at_end():
+                return
+
+            if progress is None or not threshold <= progress <= 100:
+                raise UnconfirmedEnd(
+                    f"end progress {progress!r} does not meet required {threshold}%"
+                )
+
+        raise EndOfDocument("reader reports persistent end of document")
+
     def verify_round_trip(self) -> tuple[bytes, VerifiedTransition]:
-        if self.reader.at_end():
-            raise EndOfDocument("reader reports end of document")
+        self._check_for_end()
 
         content = self.reader.content_locator()
 
@@ -480,8 +542,8 @@ class CaptureEngine:
         return capture, transition
 
     def advance_once(self) -> Capture:
-        if self.reader.at_end():
-            raise EndOfDocument("reader reports end of document")
+
+        self._check_for_end()
 
         content_locator = self.reader.content_locator()
         before = content_locator.screenshot()

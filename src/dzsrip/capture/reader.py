@@ -53,6 +53,8 @@ class ReaderAdapter(Protocol):
 
     def read_metadata(self) -> ReaderMetadata: ...
 
+    def end_min_progress_percent(self) -> int | None: ...
+
 
 class SelectorReaderAdapter:
     """Adapter driven by a validated reader TOML configuration."""
@@ -101,6 +103,9 @@ class SelectorReaderAdapter:
         if self.config.end_strategy == "next_control_absent":
             return self.next_button.count() == 0
         return False
+
+    def end_min_progress_percent(self) -> int | None:
+        return self.config.end_min_progress_percent
 
     def footer_text(self) -> str | None:
         if self.footer is None:
