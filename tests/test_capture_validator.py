@@ -464,3 +464,187 @@ def test_skip_orphan_check_for_corrupt_manifest(tmp_path):
     assert report["errors"] == [
         "manifest line 1: invalid JSON"
     ]
+
+@pytest.mark.parametrize(
+    "raw_size, content_size, changed_directories",
+    [
+        ((20, 30), (10, 15), []),
+        ((21, 30), (10, 15), ["raw"]),
+        ((20, 30), (11, 15), ["content"]),
+        ((20, 30), (15, 10), ["content"]),
+        ((21, 30), (11, 15), ["raw", "content"]),
+    ],
+)
+def test_validate_image_dimensions(
+    tmp_path, raw_size, content_size, changed_directories
+):
+    from hashlib import sha256
+    from PIL import Image
+
+    for directory in ("raw", "content"):
+        (tmp_path / directory).mkdir()
+
+    records = []
+
+    for index in (1, 2, 3):
+        sizes = {
+            "raw": (20, 30),
+            "content": (10, 15),
+        }
+
+        if index == 2:
+            sizes = {
+                "raw": raw_size,
+                "content": content_size,
+            }
+
+        for directory, size in sizes.items():
+            Image.new("RGB", size, "white").save(
+                tmp_path / directory / f"{index:06d}.png"
+            )
+
+        content_path = f"content/{index:06d}.png"
+
+        records.append({
+            "index": index,
+            "raw_viewport": f"raw/{index:06d}.png",
+            "content_image": content_path,
+            "content_sha256": sha256(
+                (tmp_path / content_path).read_bytes()
+            ).hexdigest(),
+        })
+
+    (tmp_path / "manifest.jsonl").write_text(
+        "".join(json.dumps(record) + "\n" for record in records),
+        encoding="utf-8",
+    )
+
+    (tmp_path / "run.json").write_text(
+        json.dumps({
+            "run_status": "completed",
+            "screens_saved": 3,
+        }),
+        encoding="utf-8",
+    )
+
+    report = validate_manifest(tmp_path, check_images=True)
+
+    assert report["valid"] is (not changed_directories)
+    assert len(report["errors"]) == len(changed_directories)
+
+    for directory in changed_directories:
+        assert any(
+            error.startswith(
+                f"{directory}/000002.png: dimensions changed"
+            )
+            for error in report["errors"]
+        )
+
+    assert validate_manifest(tmp_path)["valid"] is True
+
+@pytest.mark.parametrize(
+    "back_total, forward_total, invalid_fields",
+    [
+        (150, 150, []),
+        (151, 150, ["back_difference"]),
+        (150, 149, ["forward_repeat_difference"]),
+        (
+            151,
+            149,
+            ["back_difference", "forward_repeat_difference"],
+        ),
+    ],
+)
+def test_validate_pixel_totals_against_images(
+    tmp_path, back_total, forward_total, invalid_fields
+):
+    from hashlib import sha256
+    from PIL import Image
+
+    for directory in ("raw", "content"):
+        (tmp_path / directory).mkdir()
+
+    records = []
+
+    for index, color in ((1, "white"), (2, "black")):
+        Image.new("RGB", (20, 30), color).save(
+            tmp_path / "raw" / f"{index:06d}.png"
+        )
+
+        content_path = f"content/{index:06d}.png"
+
+        Image.new("RGB", (10, 15), color).save(
+            tmp_path / content_path
+        )
+
+        records.append({
+            "index": index,
+            "reason": (
+                "initial manual position"
+                if index == 1
+                else "round_trip_verified"
+            ),
+            "raw_viewport": f"raw/{index:06d}.png",
+            "content_image": content_path,
+            "content_sha256": sha256(
+                (tmp_path / content_path).read_bytes()
+            ).hexdigest(),
+        })
+
+    first_hash = records[0]["content_sha256"]
+    second_hash = records[1]["content_sha256"]
+
+    records[1]["verification"] = {
+        "before_sha256": first_hash,
+        "returned_sha256": first_hash,
+        "candidate_sha256": second_hash,
+        "repeated_sha256": second_hash,
+        "back_match": True,
+        "forward_repeat_match": True,
+        "back_difference": {
+            "different_pixels": 0,
+            "total_pixels": back_total,
+            "max_channel_delta": 0,
+        },
+        "forward_repeat_difference": {
+            "different_pixels": 0,
+            "total_pixels": forward_total,
+            "max_channel_delta": 0,
+        },
+    }
+
+    (tmp_path / "manifest.jsonl").write_text(
+        "".join(json.dumps(record) + "\n" for record in records),
+        encoding="utf-8",
+    )
+
+    (tmp_path / "run.json").write_text(
+        json.dumps({
+            "run_status": "completed",
+            "screens_saved": 2,
+        }),
+        encoding="utf-8",
+    )
+
+    report = validate_manifest(
+        tmp_path,
+        check_images=True,
+        check_verification=True,
+    )
+
+    assert report["valid"] is (not invalid_fields)
+    assert len(report["errors"]) == len(invalid_fields)
+
+    for field in invalid_fields:
+        assert any(
+            error.startswith(f"capture 2: {field}: total_pixels")
+            for error in report["errors"]
+        )
+
+    assert validate_manifest(
+        tmp_path, check_images=True
+    )["valid"] is True
+
+    assert validate_manifest(
+        tmp_path, check_verification=True
+    )["valid"] is True

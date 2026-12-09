@@ -12,7 +12,8 @@ def _check_capture_images(
     record: dict,
     index: int,
     errors: list[str],
-) -> None:
+) -> dict[str, tuple[int, int]]:
+    dimensions: dict[str, tuple[int, int]] = {}
     for field, directory in (
         ("raw_viewport", "raw"),
         ("content_image", "content"),
@@ -41,6 +42,7 @@ def _check_capture_images(
 
             with Image.open(BytesIO(data)) as image:
                 image.load()
+                dimensions[directory] = image.size
 
         except (
             OSError,
@@ -49,6 +51,8 @@ def _check_capture_images(
             Image.DecompressionBombError,
         ) as error:
             errors.append(f"{relative}: invalid PNG: {error}")
+
+    return dimensions
 
 def _check_orphaned_images(
     run_dir: Path,
@@ -79,6 +83,7 @@ def _check_pixel_difference(
     field: str,
     index: int,
     errors: list[str],
+    expected_total: int | None = None,
 ) -> None:
     prefix = f"capture {index}: {field}"
     metrics = verification.get(field)
@@ -132,11 +137,18 @@ def _check_pixel_difference(
     if not pixel_difference_is_equivalent(difference):
         errors.append(f"{prefix}: exceeds visual-equivalence tolerance")
 
+    if expected_total is not None and total != expected_total:
+        errors.append(
+            f"{prefix}: total_pixels is {total}, "
+            f"expected {expected_total} from image dimensions"
+        )
+
 def _check_verification(
     record: dict,
     index: int,
     previous_hash: str | None,
     errors: list[str],
+    expected_total: int | None = None,
 ) -> None:
     content_hash = record.get("content_sha256")
 
@@ -182,7 +194,7 @@ def _check_verification(
             errors.append(f"capture {index}: {field} is not true")
 
     for field in ("back_difference", "forward_repeat_difference"):
-        _check_pixel_difference(verification, field, index, errors)
+        _check_pixel_difference(verification, field, index, errors, expected_total)
 
 def validate_manifest(
     run_dir: str | Path,
@@ -196,6 +208,7 @@ def validate_manifest(
     screens_saved = None
     run_status = None
     previous_hash = None
+    baseline_dimensions: dict[str, tuple[int, int]] = {}
 
     try:
         text = (run_dir / "manifest.jsonl").read_text(encoding="utf-8")
@@ -228,10 +241,33 @@ def validate_manifest(
                 )
             else:
                 if check_images:
-                    _check_capture_images(run_dir, record, index, errors)
+                    dimensions = _check_capture_images(
+                        run_dir, record, index, errors
+                    )
+
+                    for directory, size in dimensions.items():
+                        baseline = baseline_dimensions.setdefault(
+                            directory, size
+                        )
+
+                        if size != baseline:
+                            errors.append(
+                                f"{directory}/{index:06d}.png: "
+                                f"dimensions changed from "
+                                f"{baseline} to {size}"
+                            )
+
                 if check_verification:
+                    expected_total = None
+                    content_size = baseline_dimensions.get("content")
+
+                    if content_size is not None:
+                        width, height = content_size
+                        expected_total = width * height
+
                     _check_verification(
-                        record, index, previous_hash, errors
+                        record, index, previous_hash, errors,
+                        expected_total=expected_total,
                     )
 
             previous_hash = record.get("content_sha256")
