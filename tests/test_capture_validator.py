@@ -347,3 +347,120 @@ def test_validate_pixel_metrics(
     ]
 
     assert validate_manifest(tmp_path)["valid"] is True
+
+@pytest.mark.parametrize(
+    "extra_paths, expected_orphans",
+    [
+        (["raw/000002.png"], ["raw/000002.png"]),
+        (["content/000002.png"], ["content/000002.png"]),
+        (
+            ["raw/000002.png", "content/000002.png"],
+            ["raw/000002.png", "content/000002.png"],
+        ),
+        (["content/stray.PNG"], ["content/stray.PNG"]),
+        (["diagnostics/failure/latest.png"], []),
+        (["raw/notes.txt"], []),
+    ],
+)
+def test_validate_orphaned_images(
+    tmp_path, extra_paths, expected_orphans
+):
+    from hashlib import sha256
+    from PIL import Image
+
+    for directory in ("raw", "content"):
+        folder = tmp_path / directory
+        folder.mkdir()
+        Image.new("RGB", (10, 10), "white").save(
+            folder / "000001.png"
+        )
+
+    record = {
+        "index": 1,
+        "raw_viewport": "raw/000001.png",
+        "content_image": "content/000001.png",
+        "content_sha256": sha256(
+            (tmp_path / "content/000001.png").read_bytes()
+        ).hexdigest(),
+    }
+
+    (tmp_path / "manifest.jsonl").write_text(
+        json.dumps(record) + "\n",
+        encoding="utf-8",
+    )
+
+    (tmp_path / "run.json").write_text(
+        json.dumps({
+            "run_status": "completed",
+            "screens_saved": 1,
+        }),
+        encoding="utf-8",
+    )
+
+    for name in extra_paths:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"extra file")
+
+    report = validate_manifest(tmp_path, check_images=True)
+
+    assert report["valid"] is (not expected_orphans)
+    assert report["errors"] == [
+        f"{name}: orphaned image"
+        for name in expected_orphans
+    ]
+
+    assert validate_manifest(tmp_path)["valid"] is True
+
+    for name in extra_paths:
+        assert (tmp_path / name).read_bytes() == b"extra file"
+
+def test_validate_missing_image_directory(tmp_path):
+    (tmp_path / "raw").mkdir()
+
+    (tmp_path / "manifest.jsonl").write_text(
+        "",
+        encoding="utf-8",
+    )
+
+    (tmp_path / "run.json").write_text(
+        json.dumps({
+            "run_status": "stopped",
+            "screens_saved": 0,
+        }),
+        encoding="utf-8",
+    )
+
+    report = validate_manifest(tmp_path, check_images=True)
+
+    assert report["valid"] is False
+    assert len(report["errors"]) == 1
+    assert report["errors"][0].startswith(
+        "content/: cannot list images:"
+    )
+
+def test_skip_orphan_check_for_corrupt_manifest(tmp_path):
+    for directory in ("raw", "content"):
+        folder = tmp_path / directory
+        folder.mkdir()
+        (folder / "000001.png").write_bytes(b"image data")
+
+    (tmp_path / "manifest.jsonl").write_text(
+        "invalid json\n",
+        encoding="utf-8",
+    )
+
+    (tmp_path / "run.json").write_text(
+        json.dumps({
+            "run_status": "stopped",
+            "screens_saved": 0,
+        }),
+        encoding="utf-8",
+    )
+
+    report = validate_manifest(tmp_path, check_images=True)
+
+    assert report["valid"] is False
+    assert report["errors"] == [
+        "manifest line 1: invalid JSON"
+    ]

@@ -50,6 +50,30 @@ def _check_capture_images(
         ) as error:
             errors.append(f"{relative}: invalid PNG: {error}")
 
+def _check_orphaned_images(
+    run_dir: Path,
+    record_count: int,
+    errors: list[str],
+) -> None:
+    expected = {
+        f"{index:06d}.png"
+        for index in range(1, record_count + 1)
+    }
+
+    for directory in ("raw", "content"):
+        try:
+            actual = {
+                path.name
+                for path in (run_dir / directory).iterdir()
+                if path.suffix.lower() == ".png"
+            }
+        except OSError as error:
+            errors.append(f"{directory}/: cannot list images: {error}")
+            continue
+
+        for name in sorted(actual - expected):
+            errors.append(f"{directory}/{name}: orphaned image")
+
 def _check_pixel_difference(
     verification: dict,
     field: str,
@@ -178,14 +202,17 @@ def validate_manifest(
     except (OSError, UnicodeError) as error:
         errors.append(f"cannot read manifest: {error}")
     else:
+        manifest_structure_valid = True
         for line_number, line in enumerate(text.splitlines(), start=1):
             try:
                 record = json.loads(line)
             except ValueError:
+                manifest_structure_valid = False
                 errors.append(f"manifest line {line_number}: invalid JSON")
                 continue
 
             if not isinstance(record, dict):
+                manifest_structure_valid = False
                 errors.append(
                     f"manifest line {line_number}: expected an object"
                 )
@@ -194,6 +221,7 @@ def validate_manifest(
             record_count += 1
             index = record.get("index")
             if type(index) is not int or index != line_number:
+                manifest_structure_valid = False
                 errors.append(
                     f"manifest line {line_number}: expected index "
                     f"{line_number}, got {index!r}"
@@ -207,6 +235,9 @@ def validate_manifest(
                     )
 
             previous_hash = record.get("content_sha256")
+
+        if check_images and manifest_structure_valid:
+            _check_orphaned_images(run_dir, record_count, errors)
 
     try:
         run = json.loads(
