@@ -196,6 +196,77 @@ def _check_verification(
     for field in ("back_difference", "forward_repeat_difference"):
         _check_pixel_difference(verification, field, index, errors, expected_total)
 
+def _check_run_status(
+    run: dict,
+    errors: list[str],
+) -> None:
+    allowed_reasons = {
+        "running": (None,),
+        "completed": (
+            "requested_count_reached",
+            "end_of_document",
+        ),
+        "stopped": (
+            "round_trip_mismatch",
+            "unconfirmed_end",
+            "no_visual_change",
+            "unstable_screen",
+            "capture_error",
+        ),
+        "interrupted": ("user_interrupt",),
+        "failed": ("unexpected_error",),
+    }
+
+    status = run.get("run_status")
+
+    if not isinstance(status, str) or status not in allowed_reasons:
+        errors.append("run.json: invalid run_status")
+        return
+
+    if "stop_reason" not in run:
+        errors.append("run.json: missing stop_reason")
+        return
+
+    if run["stop_reason"] not in allowed_reasons[status]:
+        errors.append(
+            f"run.json: invalid stop_reason for run_status {status!r}"
+        )
+
+def _check_requested_count(
+    run: dict,
+    errors: list[str],
+) -> None:
+    requested = run.get("requested_count")
+    saved = run.get("screens_saved")
+
+    if type(requested) is not int or requested < 1:
+        errors.append("run.json: invalid requested_count")
+        return
+
+    if type(saved) is not int or saved < 0:
+        return
+
+    if saved > requested:
+        errors.append(
+            "run.json: screens_saved exceeds requested_count"
+        )
+        return
+
+    if run.get("run_status") == "completed":
+        reason = run.get("stop_reason")
+
+        if reason == "requested_count_reached":
+            if saved != requested:
+                errors.append(
+                    "run.json: requested count not reached"
+                )
+
+        elif reason == "end_of_document":
+            if not (0 < saved < requested):
+                errors.append(
+                    "run.json: inconsistent end-of-document count"
+                )
+
 def validate_manifest(
     run_dir: str | Path,
     *,
@@ -287,6 +358,9 @@ def validate_manifest(
         else:
             screens_saved = run.get("screens_saved")
             run_status = run.get("run_status")
+
+            _check_run_status(run, errors)
+            _check_requested_count(run, errors)
             if type(screens_saved) is not int or screens_saved < 0:
                 errors.append("run.json: invalid screens_saved")
             elif screens_saved != record_count:

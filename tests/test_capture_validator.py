@@ -5,6 +5,26 @@ import pytest
 from dzsrip.capture.validator import validate_manifest
 
 
+def _write_run_fixture(tmp_path, saved, status="completed"):
+    reasons = {
+        "completed": "requested_count_reached",
+        "interrupted": "user_interrupt",
+        "stopped": "capture_error",
+    }
+
+    (tmp_path / "run.json").write_text(
+        json.dumps({
+            "run_status": status,
+            "stop_reason": reasons[status],
+            "screens_saved": saved,
+            "requested_count": (
+                saved if status == "completed" else saved + 1
+            ),
+        }),
+        encoding="utf-8",
+    )
+
+
 @pytest.mark.parametrize(
     "manifest, saved, status, expected_error",
     [
@@ -23,10 +43,7 @@ def test_validate_manifest(tmp_path, manifest, saved, status, expected_error):
             manifest, encoding="utf-8"
         )
 
-    (tmp_path / "run.json").write_text(
-        json.dumps({"run_status": status, "screens_saved": saved}),
-        encoding="utf-8",
-    )
+    _write_run_fixture(tmp_path, saved, status=status)
 
     report = validate_manifest(tmp_path)
 
@@ -94,13 +111,7 @@ def test_validate_capture_images(tmp_path, scenario, expected_error):
         encoding="utf-8",
     )
 
-    (tmp_path / "run.json").write_text(
-        json.dumps({
-            "run_status": "completed",
-            "screens_saved": 1,
-        }),
-        encoding="utf-8",
-    )
+    _write_run_fixture(tmp_path, 1)
 
     report = validate_manifest(tmp_path, check_images=True)
 
@@ -206,13 +217,7 @@ def test_validate_verification_chain(tmp_path, scenario, expected_error):
         encoding="utf-8",
     )
 
-    (tmp_path / "run.json").write_text(
-        json.dumps({
-            "run_status": "completed",
-            "screens_saved": 2,
-        }),
-        encoding="utf-8",
-    )
+    _write_run_fixture(tmp_path, 2)
 
     report = validate_manifest(tmp_path, check_verification=True)
 
@@ -329,13 +334,7 @@ def test_validate_pixel_metrics(
         encoding="utf-8",
     )
 
-    (tmp_path / "run.json").write_text(
-        json.dumps({
-            "run_status": "completed",
-            "screens_saved": 2,
-        }),
-        encoding="utf-8",
-    )
+    _write_run_fixture(tmp_path, 2)
 
     report = validate_manifest(
         tmp_path, check_verification=True
@@ -389,13 +388,7 @@ def test_validate_orphaned_images(
         encoding="utf-8",
     )
 
-    (tmp_path / "run.json").write_text(
-        json.dumps({
-            "run_status": "completed",
-            "screens_saved": 1,
-        }),
-        encoding="utf-8",
-    )
+    _write_run_fixture(tmp_path, 1)
 
     for name in extra_paths:
         path = tmp_path / name
@@ -423,13 +416,7 @@ def test_validate_missing_image_directory(tmp_path):
         encoding="utf-8",
     )
 
-    (tmp_path / "run.json").write_text(
-        json.dumps({
-            "run_status": "stopped",
-            "screens_saved": 0,
-        }),
-        encoding="utf-8",
-    )
+    _write_run_fixture(tmp_path, 0, status="stopped")
 
     report = validate_manifest(tmp_path, check_images=True)
 
@@ -450,13 +437,7 @@ def test_skip_orphan_check_for_corrupt_manifest(tmp_path):
         encoding="utf-8",
     )
 
-    (tmp_path / "run.json").write_text(
-        json.dumps({
-            "run_status": "stopped",
-            "screens_saved": 0,
-        }),
-        encoding="utf-8",
-    )
+    _write_run_fixture(tmp_path, 0, status="stopped")
 
     report = validate_manifest(tmp_path, check_images=True)
 
@@ -519,13 +500,7 @@ def test_validate_image_dimensions(
         encoding="utf-8",
     )
 
-    (tmp_path / "run.json").write_text(
-        json.dumps({
-            "run_status": "completed",
-            "screens_saved": 3,
-        }),
-        encoding="utf-8",
-    )
+    _write_run_fixture(tmp_path, 3)
 
     report = validate_manifest(tmp_path, check_images=True)
 
@@ -618,13 +593,7 @@ def test_validate_pixel_totals_against_images(
         encoding="utf-8",
     )
 
-    (tmp_path / "run.json").write_text(
-        json.dumps({
-            "run_status": "completed",
-            "screens_saved": 2,
-        }),
-        encoding="utf-8",
-    )
+    _write_run_fixture(tmp_path, 2)
 
     report = validate_manifest(
         tmp_path,
@@ -648,3 +617,201 @@ def test_validate_pixel_totals_against_images(
     assert validate_manifest(
         tmp_path, check_verification=True
     )["valid"] is True
+
+
+@pytest.mark.parametrize(
+    "status_fields, expected_error",
+    [
+        (
+            {"run_status": "running", "stop_reason": None},
+            None,
+        ),
+        (
+            {
+                "run_status": "completed",
+                "stop_reason": "requested_count_reached",
+            },
+            None,
+        ),
+        (
+            {
+                "run_status": "completed",
+                "stop_reason": "end_of_document",
+            },
+            None,
+        ),
+        *[
+            (
+                {"run_status": "stopped", "stop_reason": reason},
+                None,
+            )
+            for reason in (
+                "round_trip_mismatch",
+                "unconfirmed_end",
+                "no_visual_change",
+                "unstable_screen",
+                "capture_error",
+            )
+        ],
+        (
+            {
+                "run_status": "interrupted",
+                "stop_reason": "user_interrupt",
+            },
+            None,
+        ),
+        (
+            {
+                "run_status": "failed",
+                "stop_reason": "unexpected_error",
+            },
+            None,
+        ),
+        (
+            {"run_status": "unknown", "stop_reason": None},
+            "invalid run_status",
+        ),
+        (
+            {"run_status": None, "stop_reason": None},
+            "invalid run_status",
+        ),
+        (
+            {"run_status": [], "stop_reason": None},
+            "invalid run_status",
+        ),
+        (
+            {"stop_reason": None},
+            "invalid run_status",
+        ),
+        (
+            {
+                "run_status": "completed",
+                "stop_reason": "round_trip_mismatch",
+            },
+            "invalid stop_reason",
+        ),
+        (
+            {"run_status": "stopped", "stop_reason": None},
+            "invalid stop_reason",
+        ),
+        (
+            {
+                "run_status": "running",
+                "stop_reason": "end_of_document",
+            },
+            "invalid stop_reason",
+        ),
+        (
+            {"run_status": "running"},
+            "missing stop_reason",
+        ),
+        (
+            {"run_status": "completed", "stop_reason": []},
+            "invalid stop_reason",
+        ),
+    ],
+)
+def test_validate_run_status(
+    tmp_path, status_fields, expected_error
+):
+    saved = 0 if status_fields.get("run_status") == "running" else 1
+
+    (tmp_path / "manifest.jsonl").write_text(
+        '{"index": 1}\n' if saved else "",
+        encoding="utf-8",
+    )
+
+    requested = (
+        1 if status_fields.get("stop_reason")
+        == "requested_count_reached" else 2
+    )
+
+    run = {
+        "screens_saved": saved,
+        "requested_count": requested,
+        **status_fields,
+    }
+
+    (tmp_path / "run.json").write_text(
+        json.dumps(run),
+        encoding="utf-8",
+    )
+
+    report = validate_manifest(tmp_path)
+
+    assert report["valid"] is (expected_error is None)
+
+    if expected_error is None:
+        assert report["errors"] == []
+    else:
+        assert len(report["errors"]) == 1
+        assert expected_error in report["errors"][0]
+
+@pytest.mark.parametrize(
+    "requested, saved, status, reason, expected_error",
+    [
+        (10, 10, "completed", "requested_count_reached", None),
+        (10, 5, "completed", "end_of_document", None),
+        (10, 0, "stopped", "capture_error", None),
+        (10, 5, "interrupted", "user_interrupt", None),
+        (10, 10, "interrupted", "user_interrupt", None),
+        (10, 0, "failed", "unexpected_error", None),
+        (10, 0, "running", None, None),
+        (None, 1, "completed", "requested_count_reached",
+         "invalid requested_count"),
+        (True, 1, "completed", "requested_count_reached",
+         "invalid requested_count"),
+        (0, 0, "stopped", "capture_error",
+         "invalid requested_count"),
+        (-1, 0, "stopped", "capture_error",
+         "invalid requested_count"),
+        (1.5, 1, "stopped", "capture_error",
+         "invalid requested_count"),
+        ("10", 1, "stopped", "capture_error",
+         "invalid requested_count"),
+        (5, 6, "stopped", "capture_error",
+         "screens_saved exceeds requested_count"),
+        (10, 5, "completed", "requested_count_reached",
+         "requested count not reached"),
+        (10, 0, "completed", "end_of_document",
+         "inconsistent end-of-document count"),
+        (10, 10, "completed", "end_of_document",
+         "inconsistent end-of-document count"),
+    ],
+)
+
+def test_validate_requested_count(
+    tmp_path, requested, saved, status, reason, expected_error
+):
+    (tmp_path / "manifest.jsonl").write_text(
+        "".join(
+            json.dumps({"index": index}) + "\n"
+            for index in range(1, saved + 1)
+        ),
+        encoding="utf-8",
+    )
+
+    run = {
+        "run_status": status,
+        "stop_reason": reason,
+        "screens_saved": saved,
+    }
+
+    if requested is not None:
+        run["requested_count"] = requested
+
+    (tmp_path / "run.json").write_text(
+        json.dumps(run),
+        encoding="utf-8",
+    )
+
+    report = validate_manifest(tmp_path)
+
+    assert report["valid"] is (expected_error is None)
+
+    if expected_error is None:
+        assert report["errors"] == []
+    else:
+        assert report["errors"] == [
+            f"run.json: {expected_error}"
+        ]
