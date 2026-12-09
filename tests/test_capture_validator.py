@@ -121,6 +121,9 @@ def test_validate_capture_images(tmp_path, scenario, expected_error):
     [
         ("valid", None),
         ("tolerated_difference", None),
+        ("different_hashes_same_pixels", None),
+        ("contradictory_back_hashes", "identical hashes but different pixels"),
+        ("contradictory_forward_hashes", "identical hashes but different pixels"),
         ("missing_verification", "missing round-trip verification"),
         ("wrong_reason", "missing round-trip verification"),
         ("broken_link", "broken preceding hash link"),
@@ -145,6 +148,16 @@ def test_validate_verification_chain(tmp_path, scenario, expected_error):
         "repeated_sha256": "b" * 64,
         "back_match": True,
         "forward_repeat_match": True,
+        "back_difference": {
+            "different_pixels": 0,
+            "total_pixels": 100,
+            "max_channel_delta": 0,
+        },
+        "forward_repeat_difference": {
+            "different_pixels": 0,
+            "total_pixels": 100,
+            "max_channel_delta": 0,
+        },
     }
 
     second = {
@@ -157,6 +170,20 @@ def test_validate_verification_chain(tmp_path, scenario, expected_error):
     if scenario == "tolerated_difference":
         verification["returned_sha256"] = "c" * 64
         verification["candidate_sha256"] = "d" * 64
+        for field in ("back_difference", "forward_repeat_difference"):
+            verification[field]["different_pixels"] = 10
+            verification[field]["max_channel_delta"] = 64
+    elif scenario == "different_hashes_same_pixels":
+        verification["returned_sha256"] = "c" * 64
+        verification["candidate_sha256"] = "d" * 64
+
+    elif scenario == "contradictory_back_hashes":
+        verification["back_difference"]["different_pixels"] = 1
+        verification["back_difference"]["max_channel_delta"] = 1
+
+    elif scenario == "contradictory_forward_hashes":
+        verification["forward_repeat_difference"]["different_pixels"] = 1
+        verification["forward_repeat_difference"]["max_channel_delta"] = 1
     elif scenario == "missing_verification":
         del second["verification"]
     elif scenario == "wrong_reason":
@@ -198,5 +225,125 @@ def test_validate_verification_chain(tmp_path, scenario, expected_error):
         assert any(
             expected_error in error for error in report["errors"]
         )
+
+    assert validate_manifest(tmp_path)["valid"] is True
+
+@pytest.mark.parametrize(
+    "field",
+    ["back_difference", "forward_repeat_difference"],
+)
+@pytest.mark.parametrize(
+    "metrics, expected_error",
+    [
+        (None, "missing or invalid metrics"),
+        ([], "missing or invalid metrics"),
+        ({}, "metrics must be integers"),
+        (
+            {"different_pixels": True},
+            "metrics must be integers",
+        ),
+        (
+            {"different_pixels": 1.5},
+            "metrics must be integers",
+        ),
+        (
+            {"total_pixels": 0},
+            "metrics out of range",
+        ),
+        (
+            {"different_pixels": -1},
+            "metrics out of range",
+        ),
+        (
+            {"different_pixels": 101},
+            "metrics out of range",
+        ),
+        (
+            {"max_channel_delta": -1},
+            "metrics out of range",
+        ),
+        (
+            {"max_channel_delta": 256},
+            "metrics out of range",
+        ),
+        (
+            {"different_pixels": 0, "max_channel_delta": 1},
+            "inconsistent pixel count and channel delta",
+        ),
+        (
+            {"different_pixels": 1, "max_channel_delta": 0},
+            "inconsistent pixel count and channel delta",
+        ),
+        (
+            {"different_pixels": 11},
+            "exceeds visual-equivalence tolerance",
+        ),
+        (
+            {"max_channel_delta": 65},
+            "exceeds visual-equivalence tolerance",
+        ),
+    ],
+)
+def test_validate_pixel_metrics(
+    tmp_path, field, metrics, expected_error
+):
+    valid_metrics = {
+        "different_pixels": 1,
+        "total_pixels": 100,
+        "max_channel_delta": 1,
+    }
+
+    first = {
+        "index": 1,
+        "reason": "initial manual position",
+        "content_sha256": "a" * 64,
+    }
+
+    verification = {
+        "before_sha256": "a" * 64,
+        "candidate_sha256": "d" * 64,
+        "returned_sha256": "c" * 64,
+        "repeated_sha256": "b" * 64,
+        "back_match": True,
+        "forward_repeat_match": True,
+        "back_difference": valid_metrics.copy(),
+        "forward_repeat_difference": valid_metrics.copy(),
+    }
+
+    if metrics is None:
+        del verification[field]
+    elif isinstance(metrics, dict) and metrics:
+        verification[field].update(metrics)
+    else:
+        verification[field] = metrics
+
+    second = {
+        "index": 2,
+        "reason": "round_trip_verified",
+        "content_sha256": "b" * 64,
+        "verification": verification,
+    }
+
+    (tmp_path / "manifest.jsonl").write_text(
+        json.dumps(first) + "\n" + json.dumps(second) + "\n",
+        encoding="utf-8",
+    )
+
+    (tmp_path / "run.json").write_text(
+        json.dumps({
+            "run_status": "completed",
+            "screens_saved": 2,
+        }),
+        encoding="utf-8",
+    )
+
+    report = validate_manifest(
+        tmp_path, check_verification=True
+    )
+
+    assert report["valid"] is False
+    assert report["errors"] == [
+        f"capture 2: {field}: {expected_error}"
+    ]
 
     assert validate_manifest(tmp_path)["valid"] is True

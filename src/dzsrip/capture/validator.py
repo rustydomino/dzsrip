@@ -5,6 +5,7 @@ from io import BytesIO
 from pathlib import Path
 
 from PIL import Image
+from .pixels import PixelDifference, pixel_difference_is_equivalent
 
 def _check_capture_images(
     run_dir: Path,
@@ -48,6 +49,64 @@ def _check_capture_images(
             Image.DecompressionBombError,
         ) as error:
             errors.append(f"{relative}: invalid PNG: {error}")
+
+def _check_pixel_difference(
+    verification: dict,
+    field: str,
+    index: int,
+    errors: list[str],
+) -> None:
+    prefix = f"capture {index}: {field}"
+    metrics = verification.get(field)
+
+    if not isinstance(metrics, dict):
+        errors.append(f"{prefix}: missing or invalid metrics")
+        return
+
+    different = metrics.get("different_pixels")
+    total = metrics.get("total_pixels")
+    delta = metrics.get("max_channel_delta")
+
+    if any(type(value) is not int for value in (different, total, delta)):
+        errors.append(f"{prefix}: metrics must be integers")
+        return
+
+    if not (total > 0 and 0 <= different <= total and 0 <= delta <= 255):
+        errors.append(f"{prefix}: metrics out of range")
+        return
+
+    if (different == 0) != (delta == 0):
+        errors.append(f"{prefix}: inconsistent pixel count and channel delta")
+        return
+
+    hash_fields = {
+        "back_difference": ("before_sha256", "returned_sha256"),
+        "forward_repeat_difference": (
+            "candidate_sha256",
+            "repeated_sha256",
+        ),
+    }
+
+    first_field, second_field = hash_fields[field]
+    first_hash = verification.get(first_field)
+    second_hash = verification.get(second_field)
+
+    if (
+        isinstance(first_hash, str)
+        and re.fullmatch(r"[0-9a-f]{64}", first_hash) is not None
+        and first_hash == second_hash
+        and different != 0
+    ):
+        errors.append(f"{prefix}: identical hashes but different pixels")
+
+    difference = PixelDifference(
+        different_pixels=different,
+        total_pixels=total,
+        max_channel_delta=delta,
+    )
+
+    if not pixel_difference_is_equivalent(difference):
+        errors.append(f"{prefix}: exceeds visual-equivalence tolerance")
 
 def _check_verification(
     record: dict,
@@ -97,6 +156,9 @@ def _check_verification(
     for field in ("back_match", "forward_repeat_match"):
         if verification.get(field) is not True:
             errors.append(f"capture {index}: {field} is not true")
+
+    for field in ("back_difference", "forward_repeat_difference"):
+        _check_pixel_difference(verification, field, index, errors)
 
 def validate_manifest(
     run_dir: str | Path,
