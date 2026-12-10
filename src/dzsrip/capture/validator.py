@@ -1,5 +1,6 @@
 import json
 import re
+import statistics
 from datetime import datetime, timedelta
 from hashlib import sha256
 from io import BytesIO
@@ -446,6 +447,11 @@ def validate_manifest(
     end_of_document_reached = None
     run_duration_seconds = None
     capture_span_seconds = None
+    inter_capture_count = 0
+    inter_capture_min_seconds = None
+    inter_capture_max_seconds = None
+    inter_capture_mean_seconds = None
+    inter_capture_median_seconds = None
     previous_hash = None
     previous_capture_timestamp: datetime | None = None
     first_content_hash_index: dict[str, int] = {}
@@ -588,6 +594,21 @@ def validate_manifest(
                 timestamps[-1] - timestamps[0]
             ).total_seconds()
 
+            gaps = [
+                (current - previous).total_seconds()
+                for previous, current in zip(
+                    timestamps,
+                    timestamps[1:],
+                )
+            ]
+
+            inter_capture_count = len(gaps)
+
+            if gaps:
+                inter_capture_min_seconds = min(gaps)
+                inter_capture_max_seconds = max(gaps)
+                inter_capture_mean_seconds = statistics.fmean(gaps)
+                inter_capture_median_seconds = statistics.median(gaps)
     try:
         run = json.loads(
             (run_dir / "run.json").read_text(encoding="utf-8")
@@ -657,6 +678,11 @@ def validate_manifest(
         "timing": {
             "run_duration_seconds": run_duration_seconds,
             "capture_span_seconds": capture_span_seconds,
+            "inter_capture_count": inter_capture_count,
+            "inter_capture_min_seconds": inter_capture_min_seconds,
+            "inter_capture_max_seconds": inter_capture_max_seconds,
+            "inter_capture_mean_seconds": inter_capture_mean_seconds,
+            "inter_capture_median_seconds": inter_capture_median_seconds,
         },
         "warnings": warnings,
         "errors": errors,

@@ -1571,6 +1571,11 @@ def test_validate_timing_statistics(tmp_path):
     assert report["timing"] == {
         "run_duration_seconds": 60.0,
         "capture_span_seconds": 30.0,
+        "inter_capture_count": 1,
+        "inter_capture_min_seconds": 30.0,
+        "inter_capture_max_seconds": 30.0,
+        "inter_capture_mean_seconds": 30.0,
+        "inter_capture_median_seconds": 30.0,
     }
 
 def test_validate_single_capture_span_is_zero(tmp_path):
@@ -1612,4 +1617,61 @@ def test_validate_running_empty_timing(tmp_path):
     assert report["timing"] == {
         "run_duration_seconds": None,
         "capture_span_seconds": None,
+        "inter_capture_count": 0,
+        "inter_capture_min_seconds": None,
+        "inter_capture_max_seconds": None,
+        "inter_capture_mean_seconds": None,
+        "inter_capture_median_seconds": None,
+    }
+
+def test_validate_inter_capture_timing_statistics(tmp_path):
+    records = [
+        {
+            "index": 1,
+            "timestamp_utc": "2026-01-01T00:00:00+00:00",
+        },
+        {
+            "index": 2,
+            "timestamp_utc": "2026-01-01T00:00:10+00:00",
+        },
+        {
+            "index": 3,
+            "timestamp_utc": "2026-01-01T00:00:30+00:00",
+        },
+        {
+            "index": 4,
+            "timestamp_utc": "2026-01-01T00:01:00+00:00",
+        },
+    ]
+
+    (tmp_path / "manifest.jsonl").write_text(
+        "".join(json.dumps(record) + "\n" for record in records),
+        encoding="utf-8",
+    )
+
+    run = {
+        "run_status": "completed",
+        "stop_reason": "requested_count_reached",
+        "screens_saved": 4,
+        "requested_count": 4,
+        "started_utc": "2026-01-01T00:00:00+00:00",
+        "finished_utc": "2026-01-01T00:01:00+00:00",
+    }
+
+    (tmp_path / "run.json").write_text(
+        json.dumps(run),
+        encoding="utf-8",
+    )
+
+    report = validate_manifest(tmp_path)
+
+    assert report["valid"] is True
+    assert report["timing"] == {
+        "run_duration_seconds": 60.0,
+        "capture_span_seconds": 60.0,
+        "inter_capture_count": 3,
+        "inter_capture_min_seconds": 10.0,
+        "inter_capture_max_seconds": 30.0,
+        "inter_capture_mean_seconds": 20.0,
+        "inter_capture_median_seconds": 20.0,
     }
