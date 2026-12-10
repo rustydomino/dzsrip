@@ -1,5 +1,6 @@
 import json
 import re
+from datetime import datetime, timedelta
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -232,6 +233,63 @@ def _check_run_status(
             f"run.json: invalid stop_reason for run_status {status!r}"
         )
 
+def _parse_utc_timestamp(
+    run: dict,
+    field: str,
+    errors: list[str],
+    *,
+    required: bool,
+) -> datetime | None:
+    if field not in run:
+        if required:
+            errors.append(f"run.json: missing {field}")
+        return None
+
+    value = run[field]
+    if not isinstance(value, str):
+        errors.append(f"run.json: invalid {field}")
+        return None
+
+    try:
+        timestamp = datetime.fromisoformat(value)
+    except ValueError:
+        errors.append(f"run.json: invalid {field}")
+        return None
+
+    if timestamp.tzinfo is None or timestamp.utcoffset() != timedelta(0):
+        errors.append(f"run.json: {field} must be UTC")
+        return None
+
+    return timestamp
+
+
+def _check_run_timestamps(
+    run: dict,
+    errors: list[str],
+) -> None:
+    started = _parse_utc_timestamp(
+        run, "started_utc", errors, required=True
+    )
+
+    status = run.get("run_status")
+
+    if status == "running":
+        if "finished_utc" in run:
+            errors.append(
+                "run.json: running run must not have finished_utc"
+            )
+        return
+
+    if status not in ("completed", "stopped", "interrupted", "failed"):
+        return
+
+    finished = _parse_utc_timestamp(
+        run, "finished_utc", errors, required=True
+    )
+
+    if started is not None and finished is not None and finished < started:
+        errors.append("run.json: finished_utc precedes started_utc")
+
 def _check_requested_count(
     run: dict,
     errors: list[str],
@@ -361,6 +419,7 @@ def validate_manifest(
 
             _check_run_status(run, errors)
             _check_requested_count(run, errors)
+            _check_run_timestamps(run, errors)
             if type(screens_saved) is not int or screens_saved < 0:
                 errors.append("run.json: invalid screens_saved")
             elif screens_saved != record_count:

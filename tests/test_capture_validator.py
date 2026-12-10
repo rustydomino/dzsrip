@@ -4,6 +4,8 @@ import pytest
 
 from dzsrip.capture.validator import validate_manifest
 
+STARTED_UTC = "2026-01-01T00:00:00+00:00"
+FINISHED_UTC = "2026-01-01T00:01:00+00:00"
 
 def _write_run_fixture(tmp_path, saved, status="completed"):
     reasons = {
@@ -20,6 +22,8 @@ def _write_run_fixture(tmp_path, saved, status="completed"):
             "requested_count": (
                 saved if status == "completed" else saved + 1
             ),
+            "started_utc": STARTED_UTC,
+            "finished_utc": FINISHED_UTC,
         }),
         encoding="utf-8",
     )
@@ -729,8 +733,12 @@ def test_validate_run_status(
     run = {
         "screens_saved": saved,
         "requested_count": requested,
+        "started_utc": STARTED_UTC,
         **status_fields,
     }
+
+    if status_fields.get("run_status") != "running":
+        run["finished_utc"] = FINISHED_UTC
 
     (tmp_path / "run.json").write_text(
         json.dumps(run),
@@ -795,7 +803,11 @@ def test_validate_requested_count(
         "run_status": status,
         "stop_reason": reason,
         "screens_saved": saved,
+        "started_utc": STARTED_UTC,
     }
+
+    if status != "running":
+        run["finished_utc"] = FINISHED_UTC
 
     if requested is not None:
         run["requested_count"] = requested
@@ -815,3 +827,274 @@ def test_validate_requested_count(
         assert report["errors"] == [
             f"run.json: {expected_error}"
         ]
+
+@pytest.mark.parametrize(
+    "status, reason, started, finished, expected_error",
+    [
+        (
+            "running",
+            None,
+            STARTED_UTC,
+            None,
+            None,
+        ),
+        (
+            "completed",
+            "requested_count_reached",
+            STARTED_UTC,
+            FINISHED_UTC,
+            None,
+        ),
+        (
+            "completed",
+            "requested_count_reached",
+            STARTED_UTC,
+            STARTED_UTC,
+            None,
+        ),
+        (
+            "completed",
+            "requested_count_reached",
+            "2026-01-01T00:01:00+00:00",
+            "2026-01-01T00:00:00+00:00",
+            "finished_utc precedes started_utc",
+        ),
+    ],
+)
+def test_validate_run_timestamp_order(
+    tmp_path,
+    status,
+    reason,
+    started,
+    finished,
+    expected_error,
+):
+    saved = 0 if status == "running" else 1
+
+    (tmp_path / "manifest.jsonl").write_text(
+        '{"index": 1}\n' if saved else "",
+        encoding="utf-8",
+    )
+
+    run = {
+        "run_status": status,
+        "stop_reason": reason,
+        "screens_saved": saved,
+        "requested_count": 1,
+        "started_utc": started,
+    }
+
+    if finished is not None:
+        run["finished_utc"] = finished
+
+    (tmp_path / "run.json").write_text(
+        json.dumps(run),
+        encoding="utf-8",
+    )
+
+    report = validate_manifest(tmp_path)
+
+    assert report["valid"] is (expected_error is None)
+
+    if expected_error is None:
+        assert report["errors"] == []
+    else:
+        assert report["errors"] == [
+            f"run.json: {expected_error}"
+        ]
+
+@pytest.mark.parametrize(
+    "run_changes, expected_error",
+    [
+        (
+            {"started_utc": None},
+            "run.json: invalid started_utc",
+        ),
+        (
+            {"started_utc": "not-a-timestamp"},
+            "run.json: invalid started_utc",
+        ),
+        (
+            {"started_utc": "2026-01-01T00:00:00"},
+            "run.json: started_utc must be UTC",
+        ),
+        (
+            {"started_utc": "2025-12-31T16:00:00-08:00"},
+            "run.json: started_utc must be UTC",
+        ),
+        (
+            {"finished_utc": None},
+            "run.json: invalid finished_utc",
+        ),
+        (
+            {"finished_utc": "not-a-timestamp"},
+            "run.json: invalid finished_utc",
+        ),
+        (
+            {"finished_utc": "2026-01-01T00:01:00"},
+            "run.json: finished_utc must be UTC",
+        ),
+        (
+            {"finished_utc": "2025-12-31T16:01:00-08:00"},
+            "run.json: finished_utc must be UTC",
+        ),
+    ],
+)
+def test_validate_run_timestamp_values(
+    tmp_path,
+    run_changes,
+    expected_error,
+):
+    (tmp_path / "manifest.jsonl").write_text(
+        '{"index": 1}\n',
+        encoding="utf-8",
+    )
+
+    run = {
+        "run_status": "completed",
+        "stop_reason": "requested_count_reached",
+        "screens_saved": 1,
+        "requested_count": 1,
+        "started_utc": STARTED_UTC,
+        "finished_utc": FINISHED_UTC,
+    }
+
+    run.update(run_changes)
+
+    (tmp_path / "run.json").write_text(
+        json.dumps(run),
+        encoding="utf-8",
+    )
+
+    report = validate_manifest(tmp_path)
+
+    assert report["valid"] is False
+    assert report["errors"] == [expected_error]
+
+@pytest.mark.parametrize(
+    "field, expected_error",
+    [
+        (
+            "started_utc",
+            "run.json: missing started_utc",
+        ),
+        (
+            "finished_utc",
+            "run.json: missing finished_utc",
+        ),
+    ],
+)
+def test_validate_missing_run_timestamps(
+    tmp_path,
+    field,
+    expected_error,
+):
+    (tmp_path / "manifest.jsonl").write_text(
+        '{"index": 1}\n',
+        encoding="utf-8",
+    )
+
+    run = {
+        "run_status": "completed",
+        "stop_reason": "requested_count_reached",
+        "screens_saved": 1,
+        "requested_count": 1,
+        "started_utc": STARTED_UTC,
+        "finished_utc": FINISHED_UTC,
+    }
+
+    del run[field]
+
+    (tmp_path / "run.json").write_text(
+        json.dumps(run),
+        encoding="utf-8",
+    )
+
+    report = validate_manifest(tmp_path)
+
+    assert report["valid"] is False
+    assert report["errors"] == [expected_error]
+
+
+def test_validate_running_run_rejects_finished_timestamp(tmp_path):
+    (tmp_path / "manifest.jsonl").write_text("", encoding="utf-8")
+
+    run = {
+        "run_status": "running",
+        "stop_reason": None,
+        "screens_saved": 0,
+        "requested_count": 1,
+        "started_utc": STARTED_UTC,
+        "finished_utc": FINISHED_UTC,
+    }
+
+    (tmp_path / "run.json").write_text(
+        json.dumps(run),
+        encoding="utf-8",
+    )
+
+    report = validate_manifest(tmp_path)
+
+    assert report["valid"] is False
+    assert report["errors"] == [
+        "run.json: running run must not have finished_utc"
+    ]
+
+def test_validate_run_timestamps_accept_z_suffix(tmp_path):
+    (tmp_path / "manifest.jsonl").write_text(
+        '{"index": 1}\n',
+        encoding="utf-8",
+    )
+
+    run = {
+        "run_status": "completed",
+        "stop_reason": "requested_count_reached",
+        "screens_saved": 1,
+        "requested_count": 1,
+        "started_utc": "2026-01-01T00:00:00Z",
+        "finished_utc": "2026-01-01T00:01:00Z",
+    }
+
+    (tmp_path / "run.json").write_text(
+        json.dumps(run),
+        encoding="utf-8",
+    )
+
+    report = validate_manifest(tmp_path)
+
+    assert report["valid"] is True
+    assert report["errors"] == []
+
+@pytest.mark.parametrize(
+    "status, reason",
+    [
+        ("stopped", "capture_error"),
+        ("interrupted", "user_interrupt"),
+        ("failed", "unexpected_error"),
+    ],
+)
+def test_validate_terminal_status_timestamps(
+    tmp_path,
+    status,
+    reason,
+):
+    (tmp_path / "manifest.jsonl").write_text("", encoding="utf-8")
+
+    run = {
+        "run_status": status,
+        "stop_reason": reason,
+        "screens_saved": 0,
+        "requested_count": 1,
+        "started_utc": STARTED_UTC,
+        "finished_utc": FINISHED_UTC,
+    }
+
+    (tmp_path / "run.json").write_text(
+        json.dumps(run),
+        encoding="utf-8",
+    )
+
+    report = validate_manifest(tmp_path)
+
+    assert report["valid"] is True
+    assert report["errors"] == []
