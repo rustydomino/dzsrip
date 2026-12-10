@@ -86,13 +86,13 @@ def _check_pixel_difference(
     index: int,
     errors: list[str],
     expected_total: int | None = None,
-) -> None:
+) -> PixelDifference | None:
     prefix = f"capture {index}: {field}"
     metrics = verification.get(field)
 
     if not isinstance(metrics, dict):
         errors.append(f"{prefix}: missing or invalid metrics")
-        return
+        return None
 
     different = metrics.get("different_pixels")
     total = metrics.get("total_pixels")
@@ -100,15 +100,15 @@ def _check_pixel_difference(
 
     if any(type(value) is not int for value in (different, total, delta)):
         errors.append(f"{prefix}: metrics must be integers")
-        return
+        return None
 
     if not (total > 0 and 0 <= different <= total and 0 <= delta <= 255):
         errors.append(f"{prefix}: metrics out of range")
-        return
+        return None
 
     if (different == 0) != (delta == 0):
         errors.append(f"{prefix}: inconsistent pixel count and channel delta")
-        return
+        return None
 
     hash_fields = {
         "back_difference": ("before_sha256", "returned_sha256"),
@@ -145,13 +145,15 @@ def _check_pixel_difference(
             f"expected {expected_total} from image dimensions"
         )
 
+    return difference
+
 def _check_verification(
     record: dict,
     index: int,
     previous_hash: str | None,
     errors: list[str],
     expected_total: int | None = None,
-) -> None:
+) -> list[PixelDifference]:
     content_hash = record.get("content_sha256")
 
     if not isinstance(content_hash, str) or re.fullmatch(
@@ -160,7 +162,7 @@ def _check_verification(
         errors.append(f"capture {index}: invalid content_sha256")
 
     if index == 1:
-        return
+        return []
 
     verification = record.get("verification")
 
@@ -169,7 +171,7 @@ def _check_verification(
         or not isinstance(verification, dict)
     ):
         errors.append(f"capture {index}: missing round-trip verification")
-        return
+        return []
 
     for field in (
         "before_sha256",
@@ -195,8 +197,16 @@ def _check_verification(
         if verification.get(field) is not True:
             errors.append(f"capture {index}: {field} is not true")
 
+    differences: list[PixelDifference] = []
+
     for field in ("back_difference", "forward_repeat_difference"):
-        _check_pixel_difference(verification, field, index, errors, expected_total)
+        difference = _check_pixel_difference(
+            verification, field, index, errors, expected_total
+        )
+        if difference is not None:
+            differences.append(difference)
+
+    return differences
 
 def _session_outcome(
     run: dict,
@@ -429,6 +439,36 @@ def _reader_progress_percent(
 
     return float(progress)
 
+def _verification_summary(
+    differences: list[PixelDifference],
+) -> dict:
+    exact_count = 0
+    within_tolerance_count = 0
+    outside_tolerance_count = 0
+
+    for difference in differences:
+        if difference.different_pixels == 0:
+            exact_count += 1
+        elif pixel_difference_is_equivalent(difference):
+            within_tolerance_count += 1
+        else:
+            outside_tolerance_count += 1
+
+    return {
+        "comparison_count": len(differences),
+        "exact_count": exact_count,
+        "within_tolerance_count": within_tolerance_count,
+        "outside_tolerance_count": outside_tolerance_count,
+        "max_different_pixels": max(
+            (d.different_pixels for d in differences),
+            default=None,
+        ),
+        "max_channel_delta": max(
+            (d.max_channel_delta for d in differences),
+            default=None,
+        ),
+    }
+
 def validate_manifest(
     run_dir: str | Path,
     *,
@@ -458,6 +498,7 @@ def validate_manifest(
     previous_progress_percent: float | None = None
     capture_timestamps: list[tuple[int, datetime]] = []
     baseline_dimensions: dict[str, tuple[int, int]] = {}
+    verification_differences: list[PixelDifference] = []
 
     try:
         text = (run_dir / "manifest.jsonl").read_text(encoding="utf-8")
@@ -567,9 +608,11 @@ def validate_manifest(
                         width, height = content_size
                         expected_total = width * height
 
-                    _check_verification(
-                        record, index, previous_hash, errors,
-                        expected_total=expected_total,
+                    verification_differences.extend(
+                        _check_verification(
+                            record, index, previous_hash, errors,
+                            expected_total=expected_total,
+                        )
                     )
 
             previous_hash = record.get("content_sha256")
@@ -684,6 +727,11 @@ def validate_manifest(
             "inter_capture_mean_seconds": inter_capture_mean_seconds,
             "inter_capture_median_seconds": inter_capture_median_seconds,
         },
+         "verification": (
+            _verification_summary(verification_differences)
+            if check_verification
+            else None
+        ),
         "warnings": warnings,
         "errors": errors,
     }

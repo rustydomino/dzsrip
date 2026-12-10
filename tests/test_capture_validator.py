@@ -1675,3 +1675,133 @@ def test_validate_inter_capture_timing_statistics(tmp_path):
         "inter_capture_mean_seconds": 20.0,
         "inter_capture_median_seconds": 20.0,
     }
+
+@pytest.mark.parametrize(
+    "different_pixels, max_channel_delta, valid, expected",
+    [
+        (0, 0, True, (2, 2, 0, 0, 0, 0)),
+        (1, 1, True, (2, 1, 1, 0, 1, 1)),
+        (10, 64, True, (2, 1, 1, 0, 10, 64)),
+        (11, 1, False, (2, 1, 0, 1, 11, 1)),
+        (1, 65, False, (2, 1, 0, 1, 1, 65)),
+        (-1, 1, False, (1, 1, 0, 0, 0, 0)),
+        (0, 1, False, (1, 1, 0, 0, 0, 0)),
+    ],
+)
+
+def test_validate_verification_summary(
+    tmp_path,
+    different_pixels,
+    max_channel_delta,
+    valid,
+    expected,
+):
+    first = {
+        "index": 1,
+        "timestamp_utc": CAPTURE_UTC,
+        "reason": "initial manual position",
+        "content_sha256": "a" * 64,
+    }
+
+    second = {
+        "index": 2,
+        "timestamp_utc": CAPTURE_UTC,
+        "reason": "round_trip_verified",
+        "content_sha256": "b" * 64,
+        "verification": {
+            "before_sha256": "a" * 64,
+            "candidate_sha256": "b" * 64,
+            "returned_sha256": "c" * 64,
+            "repeated_sha256": "b" * 64,
+            "back_match": True,
+            "forward_repeat_match": True,
+            "back_difference": {
+                "different_pixels": different_pixels,
+                "total_pixels": 100,
+                "max_channel_delta": max_channel_delta,
+            },
+            "forward_repeat_difference": {
+                "different_pixels": 0,
+                "total_pixels": 100,
+                "max_channel_delta": 0,
+            },
+        },
+    }
+
+    (tmp_path / "manifest.jsonl").write_text(
+        "".join(
+            json.dumps(record) + "\n"
+            for record in (first, second)
+        ),
+        encoding="utf-8",
+    )
+
+    _write_run_fixture(tmp_path, 2)
+
+    report = validate_manifest(
+        tmp_path,
+        check_verification=True,
+    )
+
+    assert report["valid"] is valid
+
+    assert report["verification"] == dict(zip(
+        (
+            "comparison_count",
+            "exact_count",
+            "within_tolerance_count",
+            "outside_tolerance_count",
+            "max_different_pixels",
+            "max_channel_delta",
+        ),
+        expected,
+    ))
+
+def test_validate_empty_verification_summary(tmp_path):
+    record = {
+        "index": 1,
+        "timestamp_utc": CAPTURE_UTC,
+        "reason": "initial manual position",
+        "content_sha256": "a" * 64,
+    }
+
+    (tmp_path / "manifest.jsonl").write_text(
+        json.dumps(record) + "\n",
+        encoding="utf-8",
+    )
+
+    _write_run_fixture(tmp_path, 1)
+
+    report = validate_manifest(
+        tmp_path,
+        check_verification=True,
+    )
+
+    assert report["valid"] is True
+    assert report["errors"] == []
+
+    assert report["verification"] == {
+        "comparison_count": 0,
+        "exact_count": 0,
+        "within_tolerance_count": 0,
+        "outside_tolerance_count": 0,
+        "max_different_pixels": None,
+        "max_channel_delta": None,
+    }
+
+def test_validate_disabled_verification_summary(tmp_path):
+    (tmp_path / "manifest.jsonl").write_text(
+        _manifest_line(1),
+        encoding="utf-8",
+    )
+
+    _write_run_fixture(tmp_path, 1)
+
+    report = validate_manifest(
+        tmp_path,
+        check_verification=False,
+    )
+
+    assert report["valid"] is True
+    assert report["verification_checks_enabled"] is False
+    assert report["verification"] is None
