@@ -62,6 +62,8 @@ def run_capture_test(
         run_status="running",
         stop_reason=None,
         requested_count=count,
+        capture_mode=mode,
+        reader=config.name,
         screens_saved=0,
         started_utc=datetime.now(timezone.utc).isoformat(),
     )

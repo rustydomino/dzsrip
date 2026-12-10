@@ -310,7 +310,7 @@ def _parse_utc_timestamp(
 def _check_run_timestamps(
     run: dict,
     errors: list[str],
-) -> tuple[datetime | None, datetime | None]: 
+) -> tuple[datetime | None, datetime | None]:
     started = _parse_utc_timestamp(
         run, "started_utc", errors, required=True
     )
@@ -407,6 +407,22 @@ def _check_requested_count(
                     "run.json: inconsistent end-of-document count"
                 )
 
+def _check_capture_provenance(
+    run: dict,
+    errors: list[str],
+) -> None:
+    if "capture_mode" in run:
+        mode = run["capture_mode"]
+
+        if mode not in ("fast", "verified"):
+            errors.append("run.json: invalid capture_mode")
+
+    if "reader" in run:
+        reader = run["reader"]
+
+        if not isinstance(reader, str) or not reader.strip():
+            errors.append("run.json: invalid reader")
+
 def _reader_progress_percent(
     record: dict,
     index: int,
@@ -473,7 +489,7 @@ def validate_manifest(
     run_dir: str | Path,
     *,
     check_images: bool = False,
-    check_verification: bool = False,
+    check_verification: bool | None = None,
 ) -> dict[str, object]:
     run_dir = Path(run_dir)
     errors: list[str] = []
@@ -483,6 +499,8 @@ def validate_manifest(
     run_status = None
     stop_reason = None
     requested_count = None
+    capture_mode = None
+    reader = None
     session_completed = None
     end_of_document_reached = None
     run_duration_seconds = None
@@ -499,6 +517,34 @@ def validate_manifest(
     capture_timestamps: list[tuple[int, datetime]] = []
     baseline_dimensions: dict[str, tuple[int, int]] = {}
     verification_differences: list[PixelDifference] = []
+
+    run = None
+
+    try:
+        loaded_run = json.loads(
+            (run_dir / "run.json").read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError) as error:
+        errors.append(f"cannot read run status: {error}")
+    else:
+        if not isinstance(loaded_run, dict):
+            errors.append("run.json: expected an object")
+        else:
+            run = loaded_run
+
+    if check_verification is None:
+        check_verification = False
+
+        if run is not None:
+            if "capture_mode" not in run:
+                warnings.append(
+                    "run.json: capture_mode missing; "
+                    "automatic verification checks disabled"
+                )
+            else:
+                check_verification = (
+                    run["capture_mode"] == "verified"
+                )
 
     try:
         text = (run_dir / "manifest.jsonl").read_text(encoding="utf-8")
@@ -652,66 +698,63 @@ def validate_manifest(
                 inter_capture_max_seconds = max(gaps)
                 inter_capture_mean_seconds = statistics.fmean(gaps)
                 inter_capture_median_seconds = statistics.median(gaps)
-    try:
-        run = json.loads(
-            (run_dir / "run.json").read_text(encoding="utf-8")
+
+    if run is not None:
+        screens_saved = run.get("screens_saved")
+        run_status = run.get("run_status")
+        stop_reason = run.get("stop_reason")
+        requested_count = run.get("requested_count")
+        capture_mode = run.get("capture_mode")
+        reader = run.get("reader")
+        session_completed, end_of_document_reached = _session_outcome(run)
+
+        _check_run_status(run, errors)
+        _check_requested_count(run, errors)
+        _check_capture_provenance(run, errors)
+        run_started, run_finished = _check_run_timestamps(
+            run,
+            errors,
         )
-    except (OSError, ValueError) as error:
-        errors.append(f"cannot read run status: {error}")
-    else:
-        if not isinstance(run, dict):
-            errors.append("run.json: expected an object")
-        else:
-            screens_saved = run.get("screens_saved")
-            run_status = run.get("run_status")
-            stop_reason = run.get("stop_reason")
-            requested_count = run.get("requested_count")
-            session_completed, end_of_document_reached = _session_outcome(run)
 
-            _check_run_status(run, errors)
-            _check_requested_count(run, errors)
-            run_started, run_finished = _check_run_timestamps(
-                run,
-                errors,
-            )
+        if run_started is not None and run_finished is not None:
+            run_duration_seconds = (
+                run_finished - run_started
+            ).total_seconds()
 
-            if run_started is not None and run_finished is not None:
-                run_duration_seconds = (
-                    run_finished - run_started
-                ).total_seconds()
-
-            for line_number, capture_timestamp in capture_timestamps:
-                if (
-                    run_started is not None
-                    and capture_timestamp < run_started
-                ):
-                    errors.append(
-                        f"manifest line {line_number}: "
-                        "timestamp_utc precedes run start"
-                    )
-
-                if (
-                    run_finished is not None
-                    and capture_timestamp > run_finished
-                ):
-                    errors.append(
-                        f"manifest line {line_number}: "
-                        "timestamp_utc follows run finish"
-                    )
-
-            if type(screens_saved) is not int or screens_saved < 0:
-                errors.append("run.json: invalid screens_saved")
-            elif screens_saved != record_count:
+        for line_number, capture_timestamp in capture_timestamps:
+            if (
+                run_started is not None
+                and capture_timestamp < run_started
+            ):
                 errors.append(
-                    f"run.json: screens_saved is {screens_saved}, "
-                    f"but manifest contains {record_count} records"
+                    f"manifest line {line_number}: "
+                    "timestamp_utc precedes run start"
                 )
+
+            if (
+                run_finished is not None
+                and capture_timestamp > run_finished
+            ):
+                errors.append(
+                    f"manifest line {line_number}: "
+                    "timestamp_utc follows run finish"
+                )
+
+        if type(screens_saved) is not int or screens_saved < 0:
+            errors.append("run.json: invalid screens_saved")
+        elif screens_saved != record_count:
+            errors.append(
+                f"run.json: screens_saved is {screens_saved}, "
+                f"but manifest contains {record_count} records"
+            )
 
     return {
         "valid": not errors,
         "run_status": run_status,
         "stop_reason": stop_reason,
         "requested_count": requested_count,
+        "capture_mode": capture_mode,
+        "reader": reader,
         "session_completed": session_completed,
         "end_of_document_reached": end_of_document_reached,
         "screens_saved": screens_saved,
@@ -727,7 +770,7 @@ def validate_manifest(
             "inter_capture_mean_seconds": inter_capture_mean_seconds,
             "inter_capture_median_seconds": inter_capture_median_seconds,
         },
-         "verification": (
+        "verification": (
             _verification_summary(verification_differences)
             if check_verification
             else None

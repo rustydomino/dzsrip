@@ -1419,7 +1419,10 @@ def test_validate_reader_progress_warnings(
 
     _write_run_fixture(tmp_path, len(records))
 
-    report = validate_manifest(tmp_path)
+    report = validate_manifest(
+        tmp_path,
+        check_verification=False,
+    )
 
     assert report["valid"] is True
     assert report["errors"] == []
@@ -1474,7 +1477,10 @@ def test_validate_duplicate_content_hash_warnings(
 
     _write_run_fixture(tmp_path, len(records))
 
-    report = validate_manifest(tmp_path)
+    report = validate_manifest(
+        tmp_path,
+        check_verification=False,
+    )
 
     assert report["valid"] is True
     assert report["errors"] == []
@@ -1527,7 +1533,10 @@ def test_validate_reader_progress_value_warnings(
 
     _write_run_fixture(tmp_path, 1)
 
-    report = validate_manifest(tmp_path)
+    report = validate_manifest(
+        tmp_path,
+        check_verification=False,
+    )
 
     assert report["valid"] is True
     assert report["errors"] == []
@@ -1805,3 +1814,155 @@ def test_validate_disabled_verification_summary(tmp_path):
     assert report["valid"] is True
     assert report["verification_checks_enabled"] is False
     assert report["verification"] is None
+
+@pytest.mark.parametrize(
+    "mode, reader, expected_error",
+    [
+        ("fast", "kindle", None),
+        ("verified", "kindle", None),
+        ("verified", "kobo", None),
+        ("verified", "future_reader", None),
+        ("unknown", "kindle", "invalid capture_mode"),
+        ("", "kindle", "invalid capture_mode"),
+        (None, "kindle", "invalid capture_mode"),
+        (True, "kindle", "invalid capture_mode"),
+        ("verified", "", "invalid reader"),
+        ("verified", "   ", "invalid reader"),
+        ("verified", None, "invalid reader"),
+        ("verified", 123, "invalid reader"),
+    ],
+)
+def test_validate_capture_provenance(
+    tmp_path,
+    mode,
+    reader,
+    expected_error,
+):
+    (tmp_path / "manifest.jsonl").write_text(
+        _manifest_line(1),
+        encoding="utf-8",
+    )
+
+    _write_run_fixture(tmp_path, 1)
+
+    run_path = tmp_path / "run.json"
+    run = json.loads(run_path.read_text(encoding="utf-8"))
+
+    run["capture_mode"] = mode
+    run["reader"] = reader
+
+    run_path.write_text(
+        json.dumps(run),
+        encoding="utf-8",
+    )
+
+    report = validate_manifest(
+        tmp_path,
+        check_verification=False,
+    )
+
+    assert report["capture_mode"] == mode
+    assert report["reader"] == reader
+
+    if expected_error is None:
+        assert report["valid"] is True
+        assert report["errors"] == []
+    else:
+        assert report["valid"] is False
+        assert any(
+            expected_error in error
+            for error in report["errors"]
+        )
+
+def test_validate_legacy_capture_provenance(tmp_path):
+    (tmp_path / "manifest.jsonl").write_text(
+        _manifest_line(1),
+        encoding="utf-8",
+    )
+
+    _write_run_fixture(tmp_path, 1)
+
+    report = validate_manifest(
+        tmp_path,
+        check_verification=False,
+    )
+
+    assert report["valid"] is True
+    assert report["capture_mode"] is None
+    assert report["reader"] is None
+    assert report["warnings"] == []
+    assert report["errors"] == []
+
+@pytest.mark.parametrize(
+    "mode, override, enabled, expected_valid, expected_warning",
+    [
+        ("verified", None, True, False, False),
+        ("fast", None, False, True, False),
+        ("legacy", None, False, True, True),
+        ("invalid", None, False, False, False),
+        ("verified", True, True, False, False),
+        ("verified", False, False, True, False),
+        ("fast", True, True, False, False),
+        ("fast", False, False, True, False),
+        ("legacy", True, True, False, False),
+        ("legacy", False, False, True, False),
+        ("invalid", True, True, False, False),
+        ("invalid", False, False, False, False),
+    ],
+)
+def test_validate_automatic_verification_selection(
+    tmp_path,
+    mode,
+    override,
+    enabled,
+    expected_valid,
+    expected_warning,
+):
+    (tmp_path / "manifest.jsonl").write_text(
+        _manifest_line(1) + _manifest_line(2),
+        encoding="utf-8",
+    )
+
+    _write_run_fixture(tmp_path, 2)
+
+    run_path = tmp_path / "run.json"
+    run = json.loads(run_path.read_text(encoding="utf-8"))
+
+    if mode != "legacy":
+        run["capture_mode"] = mode
+
+    run_path.write_text(
+        json.dumps(run),
+        encoding="utf-8",
+    )
+
+    if override is None:
+        report = validate_manifest(tmp_path)
+    else:
+        report = validate_manifest(
+            tmp_path,
+            check_verification=override,
+        )
+
+    assert report["verification_checks_enabled"] is enabled
+    assert report["valid"] is expected_valid
+
+    if enabled:
+        assert report["verification"] is not None
+        assert any(
+            "missing round-trip verification" in error
+            for error in report["errors"]
+        )
+    else:
+        assert report["verification"] is None
+
+    if expected_warning:
+        assert report["warnings"] == [
+            "run.json: capture_mode missing; "
+            "automatic verification checks disabled"
+        ]
+    else:
+        assert report["warnings"] == []
+
+    if mode == "invalid":
+        assert "run.json: invalid capture_mode" in report["errors"]
