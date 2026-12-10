@@ -1,3 +1,7 @@
+import json
+
+import pytest
+
 from dzsrip.cli import main
 
 
@@ -42,3 +46,137 @@ def test_capture_test_verified_mode(monkeypatch, tmp_path):
 
     assert result == 0
     assert captured["mode"] == "verified"
+
+@pytest.mark.parametrize(
+    "options, expected_verification",
+    [
+        ([], None),
+        (["--check-verification"], True),
+        (["--no-check-verification"], False),
+    ],
+)
+def test_validate_cli_options(
+    monkeypatch,
+    tmp_path,
+    capsys,
+    options,
+    expected_verification,
+):
+    captured = {}
+
+    def fake_validate_manifest(run_dir, **kwargs):
+        captured["run_dir"] = run_dir
+        captured.update(kwargs)
+        return {"valid": True}
+
+    monkeypatch.setattr(
+        "dzsrip.cli.validate_manifest",
+        fake_validate_manifest,
+    )
+
+    result = main([
+        "validate",
+        str(tmp_path),
+        "--json",
+        *options,
+    ])
+
+    assert result == 0
+    assert captured["run_dir"] == tmp_path
+    assert captured["check_images"] is True
+    assert captured["check_verification"] is expected_verification
+    assert json.loads(capsys.readouterr().out) == {"valid": True}
+
+def test_validate_cli_missing_directory(tmp_path, capsys):
+    result = main([
+        "validate",
+        str(tmp_path / "missing"),
+    ])
+
+    output = capsys.readouterr().out
+
+    assert result == 1
+    assert "Validation: FAIL" in output
+    assert "Image checks: enabled" in output
+    assert "cannot read manifest" in output
+    assert "cannot read run status" in output
+
+def test_validate_cli_json_failure(tmp_path, capsys):
+    result = main([
+        "validate",
+        str(tmp_path / "missing"),
+        "--json",
+    ])
+
+    report = json.loads(capsys.readouterr().out)
+
+    assert result == 1
+    assert report["valid"] is False
+    assert report["image_checks_enabled"] is True
+    assert report["verification_checks_enabled"] is False
+    assert report["verification"] is None
+    assert len(report["errors"]) == 2
+
+@pytest.mark.parametrize("warnings", [
+    [],
+    ["Example validation warning"],
+])
+def test_validate_cli_human_readable_success(
+    monkeypatch,
+    tmp_path,
+    capsys,
+    warnings,
+):
+    report = {
+        "valid": True,
+        "run_status": "completed",
+        "stop_reason": "requested_count_reached",
+        "reader": "kindle",
+        "capture_mode": "verified",
+        "requested_count": 3,
+        "screens_saved": 3,
+        "manifest_records": 3,
+        "image_checks_enabled": True,
+        "verification_checks_enabled": True,
+        "verification": {
+            "comparison_count": 4,
+            "exact_count": 3,
+            "within_tolerance_count": 1,
+            "outside_tolerance_count": 0,
+            "max_different_pixels": 2,
+            "max_channel_delta": 16,
+        },
+        "warnings": warnings,
+        "errors": [],
+    }
+
+    monkeypatch.setattr(
+        "dzsrip.cli.validate_manifest",
+        lambda *args, **kwargs: report,
+    )
+
+    result = main([
+        "validate",
+        str(tmp_path),
+    ])
+
+    output = capsys.readouterr().out
+
+    assert result == 0
+    assert "Validation: PASS" in output
+    assert "Reader: kindle" in output
+    assert "Capture mode: verified" in output
+    assert "Screens saved: 3" in output
+    assert "Image checks: enabled" in output
+    assert "Verification checks: enabled" in output
+    assert "Comparisons: 4" in output
+    assert "Exact: 3" in output
+    assert "Within tolerance: 1" in output
+    assert "Outside tolerance: 0" in output
+    assert "Max different pixels: 2" in output
+    assert "Max channel delta: 16" in output
+    assert f"Warnings: {len(warnings)}" in output
+    assert "Errors: 0" in output
+
+    for warning in warnings:
+        assert warning in output

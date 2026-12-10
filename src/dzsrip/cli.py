@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from dzsrip.readers.registry import (
 )
 from dzsrip.diagnostics.reader_diagnostic import run_diagnostic
 from dzsrip.capture.live_test import run_capture_test
+from dzsrip.capture.validator import validate_manifest
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -57,8 +59,68 @@ def build_parser() -> argparse.ArgumentParser:
         help="capture mode: forward-only fast mode or round-trip verified mode",
     )
 
+    validate = subparsers.add_parser(
+        "validate",
+        help="validate a saved capture run",
+    )
+    validate.add_argument(
+        "run_dir",
+        type=Path,
+        help="capture run directory",
+    )
+    validate.add_argument(
+        "--json",
+        action="store_true",
+        help="output the validation report as JSON",
+    )
+    validate.add_argument(
+        "--check-verification",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="override automatic round-trip verification selection",
+    )
+
     return parser
 
+def _print_validation_report(report: dict) -> None:
+    print(f"Validation: {'PASS' if report['valid'] else 'FAIL'}")
+    print(f"Run status: {report['run_status']}")
+    print(f"Stop reason: {report['stop_reason']}")
+    print(f"Reader: {report['reader'] or 'unknown'}")
+    print(f"Capture mode: {report['capture_mode'] or 'unknown'}")
+    print(f"Requested screens: {report['requested_count']}")
+    print(f"Screens saved: {report['screens_saved']}")
+    print(f"Manifest records: {report['manifest_records']}")
+
+    print(
+        "Image checks: "
+        + ("enabled" if report["image_checks_enabled"] else "disabled")
+    )
+    print(
+        "Verification checks: "
+        + ("enabled" if report["verification_checks_enabled"] else "disabled")
+    )
+
+    verification = report["verification"]
+
+    if verification is not None:
+        print()
+        print("Verification summary:")
+        print(f"  Comparisons: {verification['comparison_count']}")
+        print(f"  Exact: {verification['exact_count']}")
+        print(f"  Within tolerance: {verification['within_tolerance_count']}")
+        print(f"  Outside tolerance: {verification['outside_tolerance_count']}")
+        print(f"  Max different pixels: {verification['max_different_pixels']}")
+        print(f"  Max channel delta: {verification['max_channel_delta']}")
+
+    print()
+    print(f"Warnings: {len(report['warnings'])}")
+    for warning in report["warnings"]:
+        print(f"  - {warning}")
+
+    print(f"Errors: {len(report['errors'])}")
+    for error in report["errors"]:
+        print(f"  - {error}")
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
@@ -115,6 +177,20 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: {error}", file=sys.stderr)
             return 2
         return 0 if success else 1
+
+    if args.command == "validate":
+        report = validate_manifest(
+            args.run_dir,
+            check_images=True,
+            check_verification=args.check_verification,
+        )
+
+        if args.json:
+            print(json.dumps(report, indent=2))
+        else:
+            _print_validation_report(report)
+
+        return 0 if report["valid"] else 1
 
     return 2
 
