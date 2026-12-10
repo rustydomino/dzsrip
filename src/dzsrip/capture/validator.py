@@ -396,6 +396,22 @@ def _check_requested_count(
                     "run.json: inconsistent end-of-document count"
                 )
 
+def _reader_progress_percent(record: dict) -> float | None:
+    metadata = record.get("metadata")
+
+    if not isinstance(metadata, dict):
+        return None
+
+    progress = metadata.get("progress_percent")
+
+    if type(progress) not in (int, float):
+        return None
+
+    if not 0 <= progress <= 100:
+        return None
+
+    return float(progress)
+
 def validate_manifest(
     run_dir: str | Path,
     *,
@@ -404,6 +420,7 @@ def validate_manifest(
 ) -> dict[str, object]:
     run_dir = Path(run_dir)
     errors: list[str] = []
+    warnings: list[str] = []
     record_count = 0
     screens_saved = None
     run_status = None
@@ -413,6 +430,7 @@ def validate_manifest(
     end_of_document_reached = None
     previous_hash = None
     previous_capture_timestamp: datetime | None = None
+    previous_progress_percent: float | None = None
     capture_timestamps: list[tuple[int, datetime]] = []
     baseline_dimensions: dict[str, tuple[int, int]] = {}
 
@@ -468,6 +486,20 @@ def validate_manifest(
                     f"{line_number}, got {index!r}"
                 )
             else:
+                progress = _reader_progress_percent(record)
+
+                if progress is not None:
+                    if (
+                        previous_progress_percent is not None
+                        and progress < previous_progress_percent
+                    ):
+                        warnings.append(
+                            f"capture {index}: progress_percent decreased "
+                            f"from {previous_progress_percent} to {progress}"
+                        )
+
+                    previous_progress_percent = progress
+
                 if check_images:
                     dimensions = _check_capture_images(
                         run_dir, record, index, errors
@@ -564,5 +596,6 @@ def validate_manifest(
         "manifest_records": record_count,
         "image_checks_enabled": check_images,
         "verification_checks_enabled": check_verification,
+        "warnings": warnings,
         "errors": errors,
     }

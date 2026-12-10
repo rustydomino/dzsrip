@@ -1372,3 +1372,55 @@ def test_validate_invalid_session_outcome_is_unknown(
 
     assert report["session_completed"] is None
     assert report["end_of_document_reached"] is None
+
+@pytest.mark.parametrize(
+    "progress_values, expected_warnings",
+    [
+        ([10, 11, 12], []),
+        ([10, 10, 11], []),
+        (
+            [10, 9, 11],
+            [
+                "capture 2: progress_percent decreased from 10.0 to 9.0",
+            ],
+        ),
+        (
+            [10, None, 9],
+            [
+                "capture 3: progress_percent decreased from 10.0 to 9.0",
+            ],
+        ),
+    ],
+)
+def test_validate_reader_progress_warnings(
+    tmp_path,
+    progress_values,
+    expected_warnings,
+):
+    records = []
+
+    for index, progress in enumerate(progress_values, start=1):
+        record = {
+            "index": index,
+            "timestamp_utc": CAPTURE_UTC,
+        }
+
+        if progress is not None:
+            record["metadata"] = {
+                "progress_percent": progress,
+            }
+
+        records.append(record)
+
+    (tmp_path / "manifest.jsonl").write_text(
+        "".join(json.dumps(record) + "\n" for record in records),
+        encoding="utf-8",
+    )
+
+    _write_run_fixture(tmp_path, len(records))
+
+    report = validate_manifest(tmp_path)
+
+    assert report["valid"] is True
+    assert report["errors"] == []
+    assert report["warnings"] == expected_warnings
