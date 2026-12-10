@@ -266,7 +266,7 @@ def _parse_utc_timestamp(
 def _check_run_timestamps(
     run: dict,
     errors: list[str],
-) -> None:
+) -> tuple[datetime | None, datetime | None]: 
     started = _parse_utc_timestamp(
         run, "started_utc", errors, required=True
     )
@@ -278,10 +278,10 @@ def _check_run_timestamps(
             errors.append(
                 "run.json: running run must not have finished_utc"
             )
-        return
+        return started, None
 
     if status not in ("completed", "stopped", "interrupted", "failed"):
-        return
+        return started, None
 
     finished = _parse_utc_timestamp(
         run, "finished_utc", errors, required=True
@@ -289,6 +289,44 @@ def _check_run_timestamps(
 
     if started is not None and finished is not None and finished < started:
         errors.append("run.json: finished_utc precedes started_utc")
+        return None, None
+
+    return started, finished
+
+def _parse_manifest_timestamp(
+    record: dict,
+    line_number: int,
+    errors: list[str],
+) -> datetime | None:
+    if "timestamp_utc" not in record:
+        errors.append(
+            f"manifest line {line_number}: missing timestamp_utc"
+        )
+        return None
+
+    value = record["timestamp_utc"]
+
+    if not isinstance(value, str):
+        errors.append(
+            f"manifest line {line_number}: invalid timestamp_utc"
+        )
+        return None
+
+    try:
+        timestamp = datetime.fromisoformat(value)
+    except ValueError:
+        errors.append(
+            f"manifest line {line_number}: invalid timestamp_utc"
+        )
+        return None
+
+    if timestamp.tzinfo is None or timestamp.utcoffset() != timedelta(0):
+        errors.append(
+            f"manifest line {line_number}: timestamp_utc must be UTC"
+        )
+        return None
+
+    return timestamp
 
 def _check_requested_count(
     run: dict,
@@ -337,6 +375,8 @@ def validate_manifest(
     screens_saved = None
     run_status = None
     previous_hash = None
+    previous_capture_timestamp: datetime | None = None
+    capture_timestamps: list[tuple[int, datetime]] = []
     baseline_dimensions: dict[str, tuple[int, int]] = {}
 
     try:
@@ -359,6 +399,28 @@ def validate_manifest(
                     f"manifest line {line_number}: expected an object"
                 )
                 continue
+
+            capture_timestamp = _parse_manifest_timestamp(
+                record,
+                line_number,
+                errors,
+            )
+
+            if capture_timestamp is not None:
+                if (
+                    previous_capture_timestamp is not None
+                    and capture_timestamp < previous_capture_timestamp
+                ):
+                    errors.append(
+                        f"manifest line {line_number}: "
+                        "timestamp_utc precedes previous capture"
+                    )
+
+                previous_capture_timestamp = capture_timestamp
+                capture_timestamps.append(
+                    (line_number, capture_timestamp)
+                )
+
 
             record_count += 1
             index = record.get("index")
@@ -419,7 +481,30 @@ def validate_manifest(
 
             _check_run_status(run, errors)
             _check_requested_count(run, errors)
-            _check_run_timestamps(run, errors)
+            run_started, run_finished = _check_run_timestamps(
+                run,
+                errors,
+            )
+
+            for line_number, capture_timestamp in capture_timestamps:
+                if (
+                    run_started is not None
+                    and capture_timestamp < run_started
+                ):
+                    errors.append(
+                        f"manifest line {line_number}: "
+                        "timestamp_utc precedes run start"
+                    )
+
+                if (
+                    run_finished is not None
+                    and capture_timestamp > run_finished
+                ):
+                    errors.append(
+                        f"manifest line {line_number}: "
+                        "timestamp_utc follows run finish"
+                    )
+
             if type(screens_saved) is not int or screens_saved < 0:
                 errors.append("run.json: invalid screens_saved")
             elif screens_saved != record_count:

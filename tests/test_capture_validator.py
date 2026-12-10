@@ -5,7 +5,14 @@ import pytest
 from dzsrip.capture.validator import validate_manifest
 
 STARTED_UTC = "2026-01-01T00:00:00+00:00"
+CAPTURE_UTC = "2026-01-01T00:00:30+00:00"
 FINISHED_UTC = "2026-01-01T00:01:00+00:00"
+
+def _manifest_line(index, timestamp=CAPTURE_UTC):
+    return json.dumps({
+        "index": index,
+        "timestamp_utc": timestamp,
+    }) + "\n"
 
 def _write_run_fixture(tmp_path, saved, status="completed"):
     reasons = {
@@ -32,12 +39,12 @@ def _write_run_fixture(tmp_path, saved, status="completed"):
 @pytest.mark.parametrize(
     "manifest, saved, status, expected_error",
     [
-        ('{"index": 1}\n{"index": 2}\n', 2, "completed", None),
-        ('{"index": 1}\n', 1, "interrupted", None),
-        ('{"index": 1}\n{"index": 3}\n', 2, "completed", "expected index 2"),
-        ('{"index": true}\n', 1, "completed", "expected index 1"),
-        ('not json\n', 1, "completed", "invalid JSON"),
-        ('{"index": 1}\n', 2, "completed", "screens_saved is 2"),
+        (_manifest_line(1) + _manifest_line(2), 2, "completed", None),
+        (_manifest_line(1), 1, "interrupted", None),
+        (_manifest_line(1) + _manifest_line(3), 2, "completed", "expected index 2"),
+        (_manifest_line(True), 1, "completed", "expected index 1"),
+        ("not json\n", 1, "completed", "invalid JSON"),
+        (_manifest_line(1), 2, "completed", "screens_saved is 2"),
         (None, 1, "completed", "cannot read manifest"),
     ],
 )
@@ -92,6 +99,7 @@ def test_validate_capture_images(tmp_path, scenario, expected_error):
 
     record = {
         "index": 1,
+        "timestamp_utc": CAPTURE_UTC,
         "raw_viewport": "raw/000001.png",
         "content_image": "content/000001.png",
         "content_sha256": sha256(content.read_bytes()).hexdigest(),
@@ -152,6 +160,7 @@ def test_validate_capture_images(tmp_path, scenario, expected_error):
 def test_validate_verification_chain(tmp_path, scenario, expected_error):
     first = {
         "index": 1,
+        "timestamp_utc": CAPTURE_UTC,
         "reason": "initial manual position",
         "content_sha256": "a" * 64,
     }
@@ -177,6 +186,7 @@ def test_validate_verification_chain(tmp_path, scenario, expected_error):
 
     second = {
         "index": 2,
+        "timestamp_utc": CAPTURE_UTC,
         "reason": "round_trip_verified",
         "content_sha256": "b" * 64,
         "verification": verification,
@@ -304,6 +314,7 @@ def test_validate_pixel_metrics(
 
     first = {
         "index": 1,
+        "timestamp_utc": CAPTURE_UTC,
         "reason": "initial manual position",
         "content_sha256": "a" * 64,
     }
@@ -328,6 +339,7 @@ def test_validate_pixel_metrics(
 
     second = {
         "index": 2,
+        "timestamp_utc": CAPTURE_UTC,
         "reason": "round_trip_verified",
         "content_sha256": "b" * 64,
         "verification": verification,
@@ -380,6 +392,7 @@ def test_validate_orphaned_images(
 
     record = {
         "index": 1,
+        "timestamp_utc": CAPTURE_UTC,
         "raw_viewport": "raw/000001.png",
         "content_image": "content/000001.png",
         "content_sha256": sha256(
@@ -492,6 +505,7 @@ def test_validate_image_dimensions(
 
         records.append({
             "index": index,
+            "timestamp_utc": CAPTURE_UTC,
             "raw_viewport": f"raw/{index:06d}.png",
             "content_image": content_path,
             "content_sha256": sha256(
@@ -558,6 +572,7 @@ def test_validate_pixel_totals_against_images(
 
         records.append({
             "index": index,
+            "timestamp_utc": CAPTURE_UTC,
             "reason": (
                 "initial manual position"
                 if index == 1
@@ -721,7 +736,7 @@ def test_validate_run_status(
     saved = 0 if status_fields.get("run_status") == "running" else 1
 
     (tmp_path / "manifest.jsonl").write_text(
-        '{"index": 1}\n' if saved else "",
+        _manifest_line(1) if saved else "",
         encoding="utf-8",
     )
 
@@ -793,7 +808,7 @@ def test_validate_requested_count(
 ):
     (tmp_path / "manifest.jsonl").write_text(
         "".join(
-            json.dumps({"index": index}) + "\n"
+            _manifest_line(index)
             for index in range(1, saved + 1)
         ),
         encoding="utf-8",
@@ -872,7 +887,7 @@ def test_validate_run_timestamp_order(
     saved = 0 if status == "running" else 1
 
     (tmp_path / "manifest.jsonl").write_text(
-        '{"index": 1}\n' if saved else "",
+        _manifest_line(1, started) if saved else "",
         encoding="utf-8",
     )
 
@@ -946,7 +961,7 @@ def test_validate_run_timestamp_values(
     expected_error,
 ):
     (tmp_path / "manifest.jsonl").write_text(
-        '{"index": 1}\n',
+        _manifest_line(1),
         encoding="utf-8",
     )
 
@@ -990,7 +1005,7 @@ def test_validate_missing_run_timestamps(
     expected_error,
 ):
     (tmp_path / "manifest.jsonl").write_text(
-        '{"index": 1}\n',
+        _manifest_line(1),
         encoding="utf-8",
     )
 
@@ -1042,7 +1057,7 @@ def test_validate_running_run_rejects_finished_timestamp(tmp_path):
 
 def test_validate_run_timestamps_accept_z_suffix(tmp_path):
     (tmp_path / "manifest.jsonl").write_text(
-        '{"index": 1}\n',
+        _manifest_line(1),
         encoding="utf-8",
     )
 
@@ -1087,6 +1102,181 @@ def test_validate_terminal_status_timestamps(
         "requested_count": 1,
         "started_utc": STARTED_UTC,
         "finished_utc": FINISHED_UTC,
+    }
+
+    (tmp_path / "run.json").write_text(
+        json.dumps(run),
+        encoding="utf-8",
+    )
+
+    report = validate_manifest(tmp_path)
+
+    assert report["valid"] is True
+    assert report["errors"] == []
+
+@pytest.mark.parametrize(
+    "record_changes, expected_error",
+    [
+        (
+            {},
+            "manifest line 1: missing timestamp_utc",
+        ),
+        (
+            {"timestamp_utc": None},
+            "manifest line 1: invalid timestamp_utc",
+        ),
+        (
+            {"timestamp_utc": "not-a-timestamp"},
+            "manifest line 1: invalid timestamp_utc",
+        ),
+        (
+            {"timestamp_utc": "2026-01-01T00:00:30"},
+            "manifest line 1: timestamp_utc must be UTC",
+        ),
+        (
+            {"timestamp_utc": "2025-12-31T16:00:30-08:00"},
+            "manifest line 1: timestamp_utc must be UTC",
+        ),
+    ],
+)
+def test_validate_manifest_timestamp_values(
+    tmp_path,
+    record_changes,
+    expected_error,
+):
+    record = {"index": 1}
+    record.update(record_changes)
+
+    (tmp_path / "manifest.jsonl").write_text(
+        json.dumps(record) + "\n",
+        encoding="utf-8",
+    )
+
+    _write_run_fixture(tmp_path, 1)
+
+    report = validate_manifest(tmp_path)
+
+    assert report["valid"] is False
+    assert report["errors"] == [expected_error]
+
+def test_validate_manifest_timestamps_must_not_go_backward(tmp_path):
+    records = [
+        {
+            "index": 1,
+            "timestamp_utc": "2026-01-01T00:00:30+00:00",
+        },
+        {
+            "index": 2,
+            "timestamp_utc": "2026-01-01T00:00:29+00:00",
+        },
+    ]
+
+    (tmp_path / "manifest.jsonl").write_text(
+        "".join(json.dumps(record) + "\n" for record in records),
+        encoding="utf-8",
+    )
+
+    _write_run_fixture(tmp_path, 2)
+
+    report = validate_manifest(tmp_path)
+
+    assert report["valid"] is False
+    assert report["errors"] == [
+        "manifest line 2: timestamp_utc precedes previous capture"
+    ]
+
+def test_validate_manifest_timestamps_may_be_equal(tmp_path):
+    records = [
+        {
+            "index": 1,
+            "timestamp_utc": CAPTURE_UTC,
+        },
+        {
+            "index": 2,
+            "timestamp_utc": CAPTURE_UTC,
+        },
+    ]
+
+    (tmp_path / "manifest.jsonl").write_text(
+        "".join(json.dumps(record) + "\n" for record in records),
+        encoding="utf-8",
+    )
+
+    _write_run_fixture(tmp_path, 2)
+
+    report = validate_manifest(tmp_path)
+
+    assert report["valid"] is True
+    assert report["errors"] == []
+
+@pytest.mark.parametrize(
+    "capture_timestamp, expected_error",
+    [
+        (
+            "2025-12-31T23:59:59+00:00",
+            "manifest line 1: timestamp_utc precedes run start",
+        ),
+        (
+            "2026-01-01T00:01:01+00:00",
+            "manifest line 1: timestamp_utc follows run finish",
+        ),
+    ],
+)
+def test_validate_manifest_timestamp_run_bounds(
+    tmp_path,
+    capture_timestamp,
+    expected_error,
+):
+    (tmp_path / "manifest.jsonl").write_text(
+        _manifest_line(1, capture_timestamp),
+        encoding="utf-8",
+    )
+
+    _write_run_fixture(tmp_path, 1)
+
+    report = validate_manifest(tmp_path)
+
+    assert report["valid"] is False
+    assert report["errors"] == [expected_error]
+
+@pytest.mark.parametrize(
+    "capture_timestamp",
+    [
+        STARTED_UTC,
+        FINISHED_UTC,
+    ],
+)
+def test_validate_manifest_timestamp_run_boundaries(
+    tmp_path,
+    capture_timestamp,
+):
+    (tmp_path / "manifest.jsonl").write_text(
+        _manifest_line(1, capture_timestamp),
+        encoding="utf-8",
+    )
+
+    _write_run_fixture(tmp_path, 1)
+
+    report = validate_manifest(tmp_path)
+
+    assert report["valid"] is True
+    assert report["errors"] == []
+
+def test_validate_running_manifest_timestamp_has_no_finish_bound(tmp_path):
+    (tmp_path / "manifest.jsonl").write_text(
+        _manifest_line(
+            1,
+            "2026-01-01T01:00:00+00:00",
+        ),
+        encoding="utf-8",
+    )
+
+    run = {
+        "run_status": "running",
+        "stop_reason": None,
+        "screens_saved": 1,
+        "requested_count": 2,
+        "started_utc": STARTED_UTC,
     }
 
     (tmp_path / "run.json").write_text(
