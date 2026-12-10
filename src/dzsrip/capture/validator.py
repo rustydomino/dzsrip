@@ -197,6 +197,39 @@ def _check_verification(
     for field in ("back_difference", "forward_repeat_difference"):
         _check_pixel_difference(verification, field, index, errors, expected_total)
 
+def _session_outcome(
+    run: dict,
+) -> tuple[bool | None, bool | None]:
+    if "stop_reason" not in run:
+        return None, None
+
+    status = run.get("run_status")
+    reason = run["stop_reason"]
+
+    valid_outcomes = (
+        ("running", None),
+        ("completed", "requested_count_reached"),
+        ("completed", "end_of_document"),
+        ("stopped", "round_trip_mismatch"),
+        ("stopped", "unconfirmed_end"),
+        ("stopped", "no_visual_change"),
+        ("stopped", "unstable_screen"),
+        ("stopped", "capture_error"),
+        ("interrupted", "user_interrupt"),
+        ("failed", "unexpected_error"),
+    )
+
+    if not any(
+        status == valid_status and reason == valid_reason
+        for valid_status, valid_reason in valid_outcomes
+    ):
+        return None, None
+
+    return (
+        status == "completed",
+        status == "completed" and reason == "end_of_document",
+    )
+
 def _check_run_status(
     run: dict,
     errors: list[str],
@@ -374,6 +407,10 @@ def validate_manifest(
     record_count = 0
     screens_saved = None
     run_status = None
+    stop_reason = None
+    requested_count = None
+    session_completed = None
+    end_of_document_reached = None
     previous_hash = None
     previous_capture_timestamp: datetime | None = None
     capture_timestamps: list[tuple[int, datetime]] = []
@@ -478,6 +515,9 @@ def validate_manifest(
         else:
             screens_saved = run.get("screens_saved")
             run_status = run.get("run_status")
+            stop_reason = run.get("stop_reason")
+            requested_count = run.get("requested_count")
+            session_completed, end_of_document_reached = _session_outcome(run)
 
             _check_run_status(run, errors)
             _check_requested_count(run, errors)
@@ -516,6 +556,10 @@ def validate_manifest(
     return {
         "valid": not errors,
         "run_status": run_status,
+        "stop_reason": stop_reason,
+        "requested_count": requested_count,
+        "session_completed": session_completed,
+        "end_of_document_reached": end_of_document_reached,
         "screens_saved": screens_saved,
         "manifest_records": record_count,
         "image_checks_enabled": check_images,

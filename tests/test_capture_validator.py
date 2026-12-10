@@ -1288,3 +1288,87 @@ def test_validate_running_manifest_timestamp_has_no_finish_bound(tmp_path):
 
     assert report["valid"] is True
     assert report["errors"] == []
+
+@pytest.mark.parametrize(
+    "status, reason, expected_completed, expected_eod",
+    [
+        ("completed", "requested_count_reached", True, False),
+        ("completed", "end_of_document", True, True),
+        ("running", None, False, False),
+        ("stopped", "capture_error", False, False),
+        ("interrupted", "user_interrupt", False, False),
+        ("failed", "unexpected_error", False, False),
+    ],
+)
+def test_validate_session_outcome_fields(
+    tmp_path,
+    status,
+    reason,
+    expected_completed,
+    expected_eod,
+):
+    saved = 1 if status == "completed" else 0
+
+    (tmp_path / "manifest.jsonl").write_text(
+        _manifest_line(1) if saved else "",
+        encoding="utf-8",
+    )
+
+    run = {
+        "run_status": status,
+        "stop_reason": reason,
+        "screens_saved": saved,
+        "requested_count": 1,
+        "started_utc": STARTED_UTC,
+    }
+
+    if status != "running":
+        run["finished_utc"] = FINISHED_UTC
+
+    (tmp_path / "run.json").write_text(
+        json.dumps(run),
+        encoding="utf-8",
+    )
+
+    report = validate_manifest(tmp_path)
+
+    assert report["session_completed"] is expected_completed
+    assert report["end_of_document_reached"] is expected_eod
+
+@pytest.mark.parametrize(
+    "run_changes",
+    [
+        {"run_status": "bogus"},
+        {"stop_reason": "bogus"},
+        {"run_status": ["completed"]},
+    ],
+)
+def test_validate_invalid_session_outcome_is_unknown(
+    tmp_path,
+    run_changes,
+):
+    (tmp_path / "manifest.jsonl").write_text(
+        _manifest_line(1),
+        encoding="utf-8",
+    )
+
+    run = {
+        "run_status": "completed",
+        "stop_reason": "requested_count_reached",
+        "screens_saved": 1,
+        "requested_count": 1,
+        "started_utc": STARTED_UTC,
+        "finished_utc": FINISHED_UTC,
+    }
+
+    run.update(run_changes)
+
+    (tmp_path / "run.json").write_text(
+        json.dumps(run),
+        encoding="utf-8",
+    )
+
+    report = validate_manifest(tmp_path)
+
+    assert report["session_completed"] is None
+    assert report["end_of_document_reached"] is None
