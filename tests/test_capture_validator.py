@@ -1532,3 +1532,84 @@ def test_validate_reader_progress_value_warnings(
     assert report["valid"] is True
     assert report["errors"] == []
     assert report["warnings"] == expected_warnings
+
+def test_validate_timing_statistics(tmp_path):
+    records = [
+        {
+            "index": 1,
+            "timestamp_utc": "2026-01-01T00:00:10+00:00",
+        },
+        {
+            "index": 2,
+            "timestamp_utc": "2026-01-01T00:00:40+00:00",
+        },
+    ]
+
+    (tmp_path / "manifest.jsonl").write_text(
+        "".join(json.dumps(record) + "\n" for record in records),
+        encoding="utf-8",
+    )
+
+    run = {
+        "run_status": "completed",
+        "stop_reason": "requested_count_reached",
+        "screens_saved": 2,
+        "requested_count": 2,
+        "started_utc": "2026-01-01T00:00:00+00:00",
+        "finished_utc": "2026-01-01T00:01:00+00:00",
+    }
+
+    (tmp_path / "run.json").write_text(
+        json.dumps(run),
+        encoding="utf-8",
+    )
+
+    report = validate_manifest(tmp_path)
+
+    assert report["valid"] is True
+    assert report["errors"] == []
+    assert report["timing"] == {
+        "run_duration_seconds": 60.0,
+        "capture_span_seconds": 30.0,
+    }
+
+def test_validate_single_capture_span_is_zero(tmp_path):
+    (tmp_path / "manifest.jsonl").write_text(
+        _manifest_line(1),
+        encoding="utf-8",
+    )
+
+    _write_run_fixture(tmp_path, 1)
+
+    report = validate_manifest(tmp_path)
+
+    assert report["valid"] is True
+    assert report["timing"]["run_duration_seconds"] == 60.0
+    assert report["timing"]["capture_span_seconds"] == 0.0
+
+def test_validate_running_empty_timing(tmp_path):
+    (tmp_path / "manifest.jsonl").write_text(
+        "",
+        encoding="utf-8",
+    )
+
+    run = {
+        "run_status": "running",
+        "stop_reason": None,
+        "screens_saved": 0,
+        "requested_count": 1,
+        "started_utc": STARTED_UTC,
+    }
+
+    (tmp_path / "run.json").write_text(
+        json.dumps(run),
+        encoding="utf-8",
+    )
+
+    report = validate_manifest(tmp_path)
+
+    assert report["valid"] is True
+    assert report["timing"] == {
+        "run_duration_seconds": None,
+        "capture_span_seconds": None,
+    }

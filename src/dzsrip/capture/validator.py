@@ -444,6 +444,8 @@ def validate_manifest(
     requested_count = None
     session_completed = None
     end_of_document_reached = None
+    run_duration_seconds = None
+    capture_span_seconds = None
     previous_hash = None
     previous_capture_timestamp: datetime | None = None
     first_content_hash_index: dict[str, int] = {}
@@ -569,6 +571,23 @@ def validate_manifest(
         if check_images and manifest_structure_valid:
             _check_orphaned_images(run_dir, record_count, errors)
 
+    if capture_timestamps and len(capture_timestamps) == record_count:
+        timestamps = [
+            timestamp
+            for _, timestamp in capture_timestamps
+        ]
+
+        if all(
+            current >= previous
+            for previous, current in zip(
+                timestamps,
+                timestamps[1:],
+            )
+        ):
+            capture_span_seconds = (
+                timestamps[-1] - timestamps[0]
+            ).total_seconds()
+
     try:
         run = json.loads(
             (run_dir / "run.json").read_text(encoding="utf-8")
@@ -591,6 +610,11 @@ def validate_manifest(
                 run,
                 errors,
             )
+
+            if run_started is not None and run_finished is not None:
+                run_duration_seconds = (
+                    run_finished - run_started
+                ).total_seconds()
 
             for line_number, capture_timestamp in capture_timestamps:
                 if (
@@ -630,6 +654,10 @@ def validate_manifest(
         "manifest_records": record_count,
         "image_checks_enabled": check_images,
         "verification_checks_enabled": check_verification,
+        "timing": {
+            "run_duration_seconds": run_duration_seconds,
+            "capture_span_seconds": capture_span_seconds,
+        },
         "warnings": warnings,
         "errors": errors,
     }
