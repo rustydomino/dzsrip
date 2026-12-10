@@ -1479,3 +1479,56 @@ def test_validate_duplicate_content_hash_warnings(
     assert report["valid"] is True
     assert report["errors"] == []
     assert report["warnings"] == expected_warnings
+
+@pytest.mark.parametrize(
+    "metadata, expected_warnings",
+    [
+        (
+            {"progress_percent": "42"},
+            ["capture 1: invalid progress_percent '42'"],
+        ),
+        (
+            {"progress_percent": True},
+            ["capture 1: invalid progress_percent True"],
+        ),
+        (
+            {"progress_percent": -1},
+            ["capture 1: invalid progress_percent -1"],
+        ),
+        (
+            {"progress_percent": 101},
+            ["capture 1: invalid progress_percent 101"],
+        ),
+        (
+            {},
+            [],
+        ),
+        (
+            {"progress_percent": None},
+            [],
+        ),
+    ],
+)
+def test_validate_reader_progress_value_warnings(
+    tmp_path,
+    metadata,
+    expected_warnings,
+):
+    record = {
+        "index": 1,
+        "timestamp_utc": CAPTURE_UTC,
+        "metadata": metadata,
+    }
+
+    (tmp_path / "manifest.jsonl").write_text(
+        json.dumps(record) + "\n",
+        encoding="utf-8",
+    )
+
+    _write_run_fixture(tmp_path, 1)
+
+    report = validate_manifest(tmp_path)
+
+    assert report["valid"] is True
+    assert report["errors"] == []
+    assert report["warnings"] == expected_warnings

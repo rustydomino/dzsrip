@@ -396,18 +396,34 @@ def _check_requested_count(
                     "run.json: inconsistent end-of-document count"
                 )
 
-def _reader_progress_percent(record: dict) -> float | None:
+def _reader_progress_percent(
+    record: dict,
+    index: int,
+    warnings: list[str],
+) -> float | None:
     metadata = record.get("metadata")
 
     if not isinstance(metadata, dict):
         return None
 
-    progress = metadata.get("progress_percent")
+    if "progress_percent" not in metadata:
+        return None
+
+    progress = metadata["progress_percent"]
+
+    if progress is None:
+        return None
 
     if type(progress) not in (int, float):
+        warnings.append(
+            f"capture {index}: invalid progress_percent {progress!r}"
+        )
         return None
 
     if not 0 <= progress <= 100:
+        warnings.append(
+            f"capture {index}: invalid progress_percent {progress!r}"
+        )
         return None
 
     return float(progress)
@@ -487,7 +503,11 @@ def validate_manifest(
                     f"{line_number}, got {index!r}"
                 )
             else:
-                progress = _reader_progress_percent(record)
+                progress = _reader_progress_percent(
+                    record,
+                    index,
+                    warnings,
+                )
 
                 if progress is not None:
                     if (
