@@ -1424,3 +1424,58 @@ def test_validate_reader_progress_warnings(
     assert report["valid"] is True
     assert report["errors"] == []
     assert report["warnings"] == expected_warnings
+
+@pytest.mark.parametrize(
+    "hashes, expected_warnings",
+    [
+        (
+            ["a" * 64, "b" * 64, "c" * 64],
+            [],
+        ),
+        (
+            ["a" * 64, "a" * 64],
+            [
+                "capture 2: content_sha256 duplicates capture 1",
+            ],
+        ),
+        (
+            ["a" * 64, "b" * 64, "a" * 64],
+            [
+                "capture 3: content_sha256 duplicates capture 1",
+            ],
+        ),
+        (
+            ["a" * 64, "a" * 64, "a" * 64],
+            [
+                "capture 2: content_sha256 duplicates capture 1",
+                "capture 3: content_sha256 duplicates capture 1",
+            ],
+        ),
+    ],
+)
+def test_validate_duplicate_content_hash_warnings(
+    tmp_path,
+    hashes,
+    expected_warnings,
+):
+    records = []
+
+    for index, content_hash in enumerate(hashes, start=1):
+        records.append({
+            "index": index,
+            "timestamp_utc": CAPTURE_UTC,
+            "content_sha256": content_hash,
+        })
+
+    (tmp_path / "manifest.jsonl").write_text(
+        "".join(json.dumps(record) + "\n" for record in records),
+        encoding="utf-8",
+    )
+
+    _write_run_fixture(tmp_path, len(records))
+
+    report = validate_manifest(tmp_path)
+
+    assert report["valid"] is True
+    assert report["errors"] == []
+    assert report["warnings"] == expected_warnings

@@ -430,6 +430,7 @@ def validate_manifest(
     end_of_document_reached = None
     previous_hash = None
     previous_capture_timestamp: datetime | None = None
+    first_content_hash_index: dict[str, int] = {}
     previous_progress_percent: float | None = None
     capture_timestamps: list[tuple[int, datetime]] = []
     baseline_dimensions: dict[str, tuple[int, int]] = {}
@@ -499,6 +500,19 @@ def validate_manifest(
                         )
 
                     previous_progress_percent = progress
+
+                content_hash = record.get("content_sha256")
+
+                if isinstance(content_hash, str):
+                    first_index = first_content_hash_index.get(content_hash)
+
+                    if first_index is not None:
+                        warnings.append(
+                            f"capture {index}: content_sha256 duplicates "
+                            f"capture {first_index}"
+                        )
+                    else:
+                        first_content_hash_index[content_hash] = index
 
                 if check_images:
                     dimensions = _check_capture_images(
