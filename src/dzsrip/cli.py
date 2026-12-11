@@ -82,6 +82,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     return parser
 
+def _format_seconds(value: object) -> str:
+    if value is None:
+        return "None"
+    return f"{float(value):.1f}"
+
+
 def _print_validation_report(report: dict) -> None:
     print(f"Validation: {'PASS' if report['valid'] else 'FAIL'}")
     print(f"Run status: {report['run_status']}")
@@ -110,24 +116,30 @@ def _print_validation_report(report: dict) -> None:
     if timing is not None:
         print()
         print("Timing:")
-        print(f"  Run duration seconds: {timing.get('run_duration_seconds')}")
-        print(f"  Capture span seconds: {timing.get('capture_span_seconds')}")
+        print(
+            "  Run duration seconds: "
+            f"{_format_seconds(timing.get('run_duration_seconds'))}"
+        )
+        print(
+            "  Capture span seconds: "
+            f"{_format_seconds(timing.get('capture_span_seconds'))}"
+        )
         print(f"  Inter-capture count: {timing.get('inter_capture_count')}")
         print(
             "  Inter-capture min seconds: "
-            f"{timing.get('inter_capture_min_seconds')}"
+            f"{_format_seconds(timing.get('inter_capture_min_seconds'))}"
         )
         print(
             "  Inter-capture max seconds: "
-            f"{timing.get('inter_capture_max_seconds')}"
+            f"{_format_seconds(timing.get('inter_capture_max_seconds'))}"
         )
         print(
             "  Inter-capture mean seconds: "
-            f"{timing.get('inter_capture_mean_seconds')}"
+            f"{_format_seconds(timing.get('inter_capture_mean_seconds'))}"
         )
         print(
             "  Inter-capture median seconds: "
-            f"{timing.get('inter_capture_median_seconds')}"
+            f"{_format_seconds(timing.get('inter_capture_median_seconds'))}"
         )
 
     verification = report["verification"]

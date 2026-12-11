@@ -141,12 +141,12 @@ def test_validate_cli_human_readable_success(
         "image_checks_enabled": True,
         "verification_checks_enabled": True,
         "timing": {
-            "run_duration_seconds": 30.0,
-            "capture_span_seconds": 20.0,
+            "run_duration_seconds": 30.123,
+            "capture_span_seconds": 20.04,
             "inter_capture_count": 2,
-            "inter_capture_min_seconds": 8.0,
-            "inter_capture_max_seconds": 12.0,
-            "inter_capture_mean_seconds": 10.0,
+            "inter_capture_min_seconds": 8.04,
+            "inter_capture_max_seconds": 12.36,
+            "inter_capture_mean_seconds": 10.15,
             "inter_capture_median_seconds": 10.0,
         },
         "verification": {
@@ -182,9 +182,12 @@ def test_validate_cli_human_readable_success(
     assert "End of document reached: False" in output
     assert "Image checks: enabled" in output
     assert "Verification checks: enabled" in output
-    assert "Run duration seconds: 30.0" in output
+    assert "Run duration seconds: 30.1" in output
     assert "Capture span seconds: 20.0" in output
     assert "Inter-capture count: 2" in output
+    assert "Inter-capture min seconds: 8.0" in output
+    assert "Inter-capture max seconds: 12.4" in output
+    assert "Inter-capture mean seconds: 10.2" in output
     assert "Inter-capture median seconds: 10.0" in output
     assert "Comparisons: 4" in output
     assert "Exact: 3" in output
