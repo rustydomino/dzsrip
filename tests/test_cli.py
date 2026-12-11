@@ -136,8 +136,19 @@ def test_validate_cli_human_readable_success(
         "requested_count": 3,
         "screens_saved": 3,
         "manifest_records": 3,
+        "session_completed": True,
+        "end_of_document_reached": False,
         "image_checks_enabled": True,
         "verification_checks_enabled": True,
+        "timing": {
+            "run_duration_seconds": 30.0,
+            "capture_span_seconds": 20.0,
+            "inter_capture_count": 2,
+            "inter_capture_min_seconds": 8.0,
+            "inter_capture_max_seconds": 12.0,
+            "inter_capture_mean_seconds": 10.0,
+            "inter_capture_median_seconds": 10.0,
+        },
         "verification": {
             "comparison_count": 4,
             "exact_count": 3,
@@ -167,8 +178,14 @@ def test_validate_cli_human_readable_success(
     assert "Reader: kindle" in output
     assert "Capture mode: verified" in output
     assert "Screens saved: 3" in output
+    assert "Session completed: True" in output
+    assert "End of document reached: False" in output
     assert "Image checks: enabled" in output
     assert "Verification checks: enabled" in output
+    assert "Run duration seconds: 30.0" in output
+    assert "Capture span seconds: 20.0" in output
+    assert "Inter-capture count: 2" in output
+    assert "Inter-capture median seconds: 10.0" in output
     assert "Comparisons: 4" in output
     assert "Exact: 3" in output
     assert "Within tolerance: 1" in output

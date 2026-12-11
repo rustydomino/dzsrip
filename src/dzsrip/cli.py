@@ -91,6 +91,11 @@ def _print_validation_report(report: dict) -> None:
     print(f"Requested screens: {report['requested_count']}")
     print(f"Screens saved: {report['screens_saved']}")
     print(f"Manifest records: {report['manifest_records']}")
+    print(f"Session completed: {report.get('session_completed')}")
+    print(
+        "End of document reached: "
+        f"{report.get('end_of_document_reached')}"
+    )
 
     print(
         "Image checks: "
@@ -100,6 +105,30 @@ def _print_validation_report(report: dict) -> None:
         "Verification checks: "
         + ("enabled" if report["verification_checks_enabled"] else "disabled")
     )
+
+    timing = report.get("timing")
+    if timing is not None:
+        print()
+        print("Timing:")
+        print(f"  Run duration seconds: {timing.get('run_duration_seconds')}")
+        print(f"  Capture span seconds: {timing.get('capture_span_seconds')}")
+        print(f"  Inter-capture count: {timing.get('inter_capture_count')}")
+        print(
+            "  Inter-capture min seconds: "
+            f"{timing.get('inter_capture_min_seconds')}"
+        )
+        print(
+            "  Inter-capture max seconds: "
+            f"{timing.get('inter_capture_max_seconds')}"
+        )
+        print(
+            "  Inter-capture mean seconds: "
+            f"{timing.get('inter_capture_mean_seconds')}"
+        )
+        print(
+            "  Inter-capture median seconds: "
+            f"{timing.get('inter_capture_median_seconds')}"
+        )
 
     verification = report["verification"]
 
