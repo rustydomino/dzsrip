@@ -1,11 +1,14 @@
 .venv/
+.playwright-browsers/
 __pycache__/
 *.py[cod]
 .pytest_cache/
 
 user-data/
-diagnostics/
+/diagnostics/
 captures/
+/capture-test/
+/temp/
 *.log
 
 .env
