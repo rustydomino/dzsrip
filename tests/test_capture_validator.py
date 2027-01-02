@@ -7,6 +7,7 @@ from dzsrip.capture.validator import validate_manifest
 STARTED_UTC = "2026-01-01T00:00:00+00:00"
 CAPTURE_UTC = "2026-01-01T00:00:30+00:00"
 FINISHED_UTC = "2026-01-01T00:01:00+00:00"
+RUN_ID = "550e8400-e29b-41d4-a716-446655440000"
 
 def _manifest_line(index, timestamp=CAPTURE_UTC):
     return json.dumps({
@@ -23,6 +24,7 @@ def _write_run_fixture(tmp_path, saved, status="completed"):
 
     (tmp_path / "run.json").write_text(
         json.dumps({
+            "run_id": RUN_ID,
             "run_status": status,
             "stop_reason": reasons[status],
             "screens_saved": saved,
@@ -746,6 +748,7 @@ def test_validate_run_status(
     )
 
     run = {
+        "run_id": RUN_ID,
         "screens_saved": saved,
         "requested_count": requested,
         "started_utc": STARTED_UTC,
@@ -815,6 +818,7 @@ def test_validate_requested_count(
     )
 
     run = {
+        "run_id": RUN_ID,
         "run_status": status,
         "stop_reason": reason,
         "screens_saved": saved,
@@ -892,6 +896,7 @@ def test_validate_run_timestamp_order(
     )
 
     run = {
+        "run_id": RUN_ID,
         "run_status": status,
         "stop_reason": reason,
         "screens_saved": saved,
@@ -966,6 +971,7 @@ def test_validate_run_timestamp_values(
     )
 
     run = {
+        "run_id": RUN_ID,
         "run_status": "completed",
         "stop_reason": "requested_count_reached",
         "screens_saved": 1,
@@ -1010,6 +1016,7 @@ def test_validate_missing_run_timestamps(
     )
 
     run = {
+        "run_id": RUN_ID,
         "run_status": "completed",
         "stop_reason": "requested_count_reached",
         "screens_saved": 1,
@@ -1035,6 +1042,7 @@ def test_validate_running_run_rejects_finished_timestamp(tmp_path):
     (tmp_path / "manifest.jsonl").write_text("", encoding="utf-8")
 
     run = {
+        "run_id": RUN_ID,
         "run_status": "running",
         "stop_reason": None,
         "screens_saved": 0,
@@ -1062,6 +1070,7 @@ def test_validate_run_timestamps_accept_z_suffix(tmp_path):
     )
 
     run = {
+        "run_id": RUN_ID,
         "run_status": "completed",
         "stop_reason": "requested_count_reached",
         "screens_saved": 1,
@@ -1096,6 +1105,7 @@ def test_validate_terminal_status_timestamps(
     (tmp_path / "manifest.jsonl").write_text("", encoding="utf-8")
 
     run = {
+        "run_id": RUN_ID,
         "run_status": status,
         "stop_reason": reason,
         "screens_saved": 0,
@@ -1272,6 +1282,7 @@ def test_validate_running_manifest_timestamp_has_no_finish_bound(tmp_path):
     )
 
     run = {
+        "run_id": RUN_ID,
         "run_status": "running",
         "stop_reason": None,
         "screens_saved": 1,
@@ -1315,6 +1326,7 @@ def test_validate_session_outcome_fields(
     )
 
     run = {
+        "run_id": RUN_ID,
         "run_status": status,
         "stop_reason": reason,
         "screens_saved": saved,
@@ -1353,6 +1365,7 @@ def test_validate_invalid_session_outcome_is_unknown(
     )
 
     run = {
+        "run_id": RUN_ID,
         "run_status": "completed",
         "stop_reason": "requested_count_reached",
         "screens_saved": 1,
@@ -1560,6 +1573,7 @@ def test_validate_timing_statistics(tmp_path):
     )
 
     run = {
+        "run_id": RUN_ID,
         "run_status": "completed",
         "stop_reason": "requested_count_reached",
         "screens_saved": 2,
@@ -1608,6 +1622,7 @@ def test_validate_running_empty_timing(tmp_path):
     )
 
     run = {
+        "run_id": RUN_ID,
         "run_status": "running",
         "stop_reason": None,
         "screens_saved": 0,
@@ -1659,6 +1674,7 @@ def test_validate_inter_capture_timing_statistics(tmp_path):
     )
 
     run = {
+        "run_id": RUN_ID,
         "run_status": "completed",
         "stop_reason": "requested_count_reached",
         "screens_saved": 4,
@@ -1966,3 +1982,48 @@ def test_validate_automatic_verification_selection(
 
     if mode == "invalid":
         assert "run.json: invalid capture_mode" in report["errors"]
+
+
+@pytest.mark.parametrize(
+    "fields, expected_id, expected_error",
+    [
+        ({"run_id": RUN_ID}, RUN_ID, None),
+        ({}, None, "run.json: missing run_id"),
+        *[
+            (
+                {"run_id": value},
+                None,
+                "run.json: invalid run_id (expected canonical UUIDv4)",
+            )
+            for value in (
+                None, True, 123, 1.5, [], {}, "", "not-a-uuid",
+                RUN_ID.upper(), RUN_ID.replace("-", ""),
+                "{" + RUN_ID + "}", "urn:uuid:" + RUN_ID,
+                " " + RUN_ID, RUN_ID + "\n",
+                "00000000-0000-0000-0000-000000000000",
+                "550e8400-e29b-11d4-a716-446655440000",
+                "550e8400-e29b-31d4-a716-446655440000",
+                "550e8400-e29b-51d4-a716-446655440000",
+                "550e8400-e29b-41d4-0716-446655440000",
+            )
+        ],
+    ],
+)
+def test_validate_run_identity_is_strict_and_read_only(
+    tmp_path, fields, expected_id, expected_error,
+):
+    _write_run_fixture(tmp_path, 1)
+    (tmp_path / "manifest.jsonl").write_text(_manifest_line(1))
+    run_path = tmp_path / "run.json"
+    run = json.loads(run_path.read_text())
+    del run["run_id"]
+    run.update(fields)
+    run_path.write_text(json.dumps(run))
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+
+    report = validate_manifest(tmp_path)
+
+    assert report["valid"] is (expected_error is None)
+    assert report["run_id"] == expected_id
+    assert report["errors"] == ([] if expected_error is None else [expected_error])
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before

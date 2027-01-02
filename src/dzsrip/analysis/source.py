@@ -31,6 +31,7 @@ class AnalysisSource:
     """An immutable view of a completed, validated capture run."""
 
     run_dir: Path
+    run_id: str
     screens: tuple[SourceScreen, ...]
     run_status: str
     stop_reason: str
@@ -147,9 +148,14 @@ def load_analysis_source(run_dir: str | Path) -> AnalysisSource:
             "validated capture run has incomplete outcome provenance"
         )
 
+    run_id = report["run_id"]
+    if not isinstance(run_id, str):
+        raise AnalysisSourceError("validated capture run has no usable run_id")
+
     records = _read_manifest_records(resolved_run_dir)
     return AnalysisSource(
         run_dir=resolved_run_dir,
+        run_id=run_id,
         screens=_source_screens(resolved_run_dir, records),
         run_status=run_status,
         stop_reason=stop_reason,

@@ -150,6 +150,12 @@ class CaptureStore:
         existing = {}
         if status_path.exists():
             existing = json.loads(status_path.read_text(encoding="utf-8"))
+        if (
+            "run_id" in existing
+            and "run_id" in values
+            and values["run_id"] != existing["run_id"]
+        ):
+            raise ValueError("run.json: cannot replace an existing run_id")
         existing.update(values)
         temporary_path.write_text(
             json.dumps(existing, indent=2) + "\n",

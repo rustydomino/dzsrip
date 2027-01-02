@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
 from playwright.sync_api import sync_playwright
 
@@ -59,6 +60,7 @@ def run_capture_test(
     print(f"Capture output: {run_dir}")
     store = CaptureStore(run_dir)
     store.write_run_status(
+        run_id=str(uuid4()),
         run_status="running",
         stop_reason=None,
         requested_count=count,

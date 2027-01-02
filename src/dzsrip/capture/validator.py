@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+from uuid import UUID
 
 from PIL import Image
 from .pixels import PixelDifference, pixel_difference_is_equivalent
@@ -407,6 +408,25 @@ def _check_requested_count(
                     "run.json: inconsistent end-of-document count"
                 )
 
+def _check_run_id(run: dict, errors: list[str]) -> str | None:
+    if "run_id" not in run:
+        errors.append("run.json: missing run_id")
+        return None
+
+    value = run["run_id"]
+    if isinstance(value, str):
+        try:
+            parsed = UUID(value)
+        except ValueError:
+            pass
+        else:
+            if parsed.version == 4 and str(parsed) == value:
+                return value
+
+    errors.append("run.json: invalid run_id (expected canonical UUIDv4)")
+    return None
+
+
 def _check_capture_provenance(
     run: dict,
     errors: list[str],
@@ -496,6 +516,7 @@ def validate_manifest(
     warnings: list[str] = []
     record_count = 0
     screens_saved = None
+    run_id = None
     run_status = None
     stop_reason = None
     requested_count = None
@@ -700,6 +721,7 @@ def validate_manifest(
                 inter_capture_median_seconds = statistics.median(gaps)
 
     if run is not None:
+        run_id = _check_run_id(run, errors)
         screens_saved = run.get("screens_saved")
         run_status = run.get("run_status")
         stop_reason = run.get("stop_reason")
@@ -750,6 +772,7 @@ def validate_manifest(
 
     return {
         "valid": not errors,
+        "run_id": run_id,
         "run_status": run_status,
         "stop_reason": stop_reason,
         "requested_count": requested_count,
